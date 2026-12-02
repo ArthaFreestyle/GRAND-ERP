@@ -705,7 +705,7 @@ Enforced by CHECK constraints — **don't re-validate in Go, just surface the er
 
 ### Adding a module
 
-Follow the `supplier` slice, in this order: migration in `db/migrations_postgres/` (**most inventory tables already exist — check first**) → `entity` → `model` DTOs → `model/converter` → `repository` (methods take `DBTX`) → `usecase` (validate, own the transaction) → `delivery/http` controller → register in `route.RouteConfig` → wire in `config.Bootstrap` → update `docs/openapi.yaml` **and `README.md`'s endpoint table**.
+Follow the `supplier` slice, in this order: migration in `db/migrations_postgres/` (**most inventory tables already exist — check first**) → `entity` → `model` DTOs → `model/converter` → `repository` (methods take `DBTX`) → `usecase` (validate, own the transaction) → `delivery/http` controller → register in `route.RouteConfig` → wire in `config.Bootstrap` → update `docs/openapi.yaml` (and `README.md`'s Modules/Authorization tables if the module or a role split is new).
 
 Pick the template by shape from the table at the top of this file. Do not copy a master slice for a transaction document — you will leave out the row lock on every transition, the exact-decimal arithmetic, and the reuse of `DocumentCounterRepository`/`KartuStokRepository`.
 
@@ -752,8 +752,8 @@ It is also a **build input**: `docs/docs.go` pulls it in with `go:embed`. Two co
 
 `web.swagger` turns it off (`WEB_SWAGGER=false`). When false, `Bootstrap` leaves `RouteConfig.DocsController` **nil** and neither route is registered — nil rather than a boolean, so the routes cannot be enabled without something to serve them. `NewViper` calls `SetDefault("web.swagger", true)` because `GetBool` answers false for an absent key, which would make a pre-existing `config.json` silently lose the docs.
 
-**`README.md` is a third surface that goes stale**, not just a front page: it carries its own endpoint table, authorization matrix, and roadmap. A route change touches `route.go`, `docs/openapi.yaml`, *and* that table.
+**`README.md` is a compact English front page, deliberately not a second contract.** It carries no endpoint table and no per-module design notes — routes live in `docs/openapi.yaml`, rationale lives here. Keep it that way: what it does carry (the Modules table, the summarized Authorization table, the "not yet implemented" line) goes stale when a module ships or a role split changes, so touch it then — not on every route change.
 
 ### Language
 
-Identifiers and schema use the project's Indonesian domain vocabulary (`satuan`, `ruang`, `kartu_stok`, `berlaku_dari`) — keep it; don't translate to English when adding tables or fields. Go comments are English and explain *why*, not what. `README.md` and commit subjects are Indonesian (`feat: modul user & role, lingkungan Docker, dan Swagger di root`); `CLAUDE.md` and code comments are English.
+Identifiers and schema use the project's Indonesian domain vocabulary (`satuan`, `ruang`, `kartu_stok`, `berlaku_dari`) — keep it; don't translate to English when adding tables or fields. Go comments are English and explain *why*, not what. Commit subjects are Indonesian (`feat: modul user & role, lingkungan Docker, dan Swagger di root`); `README.md`, `CLAUDE.md`, and code comments are English.
