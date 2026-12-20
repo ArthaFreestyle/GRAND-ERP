@@ -55,6 +55,15 @@
     "model": "gemini-3.6-flash",
     "timeout_seconds": 60
   },
+  "siplah": {
+    "base_url": "https://seller-siplah.tokoladang.co.id",
+    "email": "",
+    "password": "",
+    "interval": "1h",
+    "timeout_seconds": 30,
+    "kirim_produk": false,
+    "jeda_kirim": "3s"
+  },
   "jwt": {
     "secret": "",
     "ttl_minutes": 15,

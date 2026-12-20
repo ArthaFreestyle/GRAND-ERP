@@ -149,7 +149,7 @@ func BootstrapWorker(config *WorkerBootstrapConfig) *Scheduler {
 		config.DB, config.Log, config.Validate, repository.NewPresensiRepository(),
 	)
 
-	return &Scheduler{
+	scheduler := &Scheduler{
 		Log: config.Log,
 		Jobs: []Job{
 			{
@@ -175,4 +175,31 @@ func BootstrapWorker(config *WorkerBootstrapConfig) *Scheduler {
 			},
 		},
 	}
+
+	// The only optional job: without an account there is nothing to log in as.
+	siplahConfig := NewSiplahConfig(config.Config, config.Log)
+	if !siplahConfig.Aktif() {
+		config.Log.Info("siplah: email/password kosong, sinkronisasi tidak dijadwalkan")
+
+		return scheduler
+	}
+
+	siplahClient, err := repository.NewSiplahClient(siplahConfig.BaseURL, siplahConfig.Timeout)
+	if err != nil {
+		config.Log.WithError(err).Fatal("siplah: klien tidak siap")
+	}
+
+	siplahUseCase := usecase.NewSiplahUseCase(
+		config.DB, config.Log, siplahClient, repository.NewSiplahProductRepository(),
+		repository.NewSiplahPengajuanRepository(), siplahConfig.Email, siplahConfig.Password,
+		siplahConfig.KirimProduk, siplahConfig.JedaKirim,
+	)
+
+	scheduler.Jobs = append(scheduler.Jobs, Job{
+		Nama:     "sinkronisasi-siplah",
+		Interval: siplahConfig.Interval,
+		Jalankan: siplahUseCase.Sinkron,
+	})
+
+	return scheduler
 }

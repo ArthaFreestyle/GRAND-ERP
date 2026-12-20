@@ -134,6 +134,12 @@ services:
       - "/seeders/004_superadmin.sql"
       - "-f"
       - "/seeders/005_product.sql"
+      - "-f"
+      - "/seeders/006_product_siplah.sql"
+      - "-f"
+      - "/seeders/007_product_siplah_link.sql"
+      - "-f"
+      - "/seeders/008_siplah_kategori.sql"
 
   web:
     build:
@@ -235,6 +241,14 @@ services:
       # isu #40 fase 5: presensi's LUPA_PULANG sweep. Worker-only for the same
       # reason as REKONSILIASI_INTERVAL above.
       PRESENSI_SAPUAN_INTERVAL: ${PRESENSI_SAPUAN_INTERVAL:-24h}
+      # Sinkronisasi SIPLah, worker-only. Kosong berarti job-nya tidak dijadwalkan.
+      # Image membawa config.example.json, bukan config.json, jadi akun di config.json
+      # tidak pernah sampai ke container: isi lewat .env.
+      SIPLAH_EMAIL: ${SIPLAH_EMAIL:-}
+      SIPLAH_PASSWORD: ${SIPLAH_PASSWORD:-}
+      SIPLAH_INTERVAL: ${SIPLAH_INTERVAL:-1h}
+      SIPLAH_KIRIM_PRODUK: ${SIPLAH_KIRIM_PRODUK:-false}
+      SIPLAH_JEDA_KIRIM: ${SIPLAH_JEDA_KIRIM:-3s}
     volumes:
       - dokumen-data:/app/data/dokumen
 

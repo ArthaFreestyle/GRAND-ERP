@@ -112,6 +112,8 @@ type app struct {
 	stokOpname   *usecase.StokOpnameUseCase
 	laporan      *usecase.LaporanUseCase
 	dokumen      *usecase.DokumenUseCase
+	gambar       *usecase.ProductGambarUseCase
+	siplah       *usecase.SiplahPengajuanUseCase
 	rekonsiliasi *usecase.RekonsiliasiUseCase
 	periode      *usecase.PeriodeUseCase
 	presensi     *usecase.PresensiUseCase
@@ -190,6 +192,13 @@ func newApp(t *testing.T) *app {
 			testDB, log, validate, repository.NewDokumenRepository(), dokumenStorage,
 			testMaxUkuranDokumen, testOrphanTTL,
 		),
+		gambar: usecase.NewProductGambarUseCase(
+			testDB, log, validate, repository.NewProductGambarRepository(), dokumenStorage,
+			testMaxUkuranDokumen,
+		),
+		siplah: usecase.NewSiplahPengajuanUseCase(
+			testDB, log, validate, repository.NewSiplahPengajuanRepository(),
+		),
 		rekonsiliasi: usecase.NewRekonsiliasiUseCase(
 			testDB, log, kartuStokRepository,
 		),
@@ -217,6 +226,7 @@ func newApp(t *testing.T) *app {
 		product: usecase.NewProductUseCase(
 			testDB, log, validate, productRepository, pembelianRepository,
 			kartuStokRepository, ruangRepository, unitKerjaRepository,
+			repository.NewProductGambarRepository(),
 		),
 		user: usecase.NewUserUseCase(
 			testDB, log, validate, userRepository, roleRepository, unitKerjaRepository,
@@ -396,6 +406,12 @@ func truncateMaster(t *testing.T) {
 		}
 	}()
 
+	// product and product_gambar point at each other, so no delete order satisfies both
+	// until the thumbnail is let go of.
+	if _, err := testDB.Exec(`UPDATE product SET thumbnail = NULL WHERE thumbnail IS NOT NULL`); err != nil {
+		t.Fatalf("clear product thumbnail: %v", err)
+	}
+
 	for _, table := range []string{
 		// stok_opname_detail points AT kartu_stok (id_kartu_stok_cutoff,
 		// id_kartu_stok_penyesuaian), the reverse of every other table below it —
@@ -440,6 +456,8 @@ func truncateMaster(t *testing.T) {
 		// and points at no document. So it only has to precede those two, and it sits
 		// alongside dokumen and periode for the same reason they do.
 		"presensi",
+		// siplah_product has no foreign key in either direction, so its place is free.
+		"siplah_product",
 		// pembayaran_alokasi references penjualan, and penerimaan_pembayaran
 		// references pelanggan and users — isu #20's mirror of
 		// pembayaran_utang_alokasi/pembayaran_utang sitting before pembelian, so
@@ -457,7 +475,7 @@ func truncateMaster(t *testing.T) {
 		// references satuan and users, so it has to go before both.
 		// product_unit_kerja is a join row pointing at product, unit_kerja and users
 		// (created_by) and nothing points at it, so it goes before all three.
-		"product_unit_kerja", "product_harga_jual", "product_satuan", "product",
+		"siplah_pengajuan", "siplah_kategori", "product_kanal", "product_gambar", "product_unit_kerja", "product_harga_jual", "product_satuan", "product",
 		"supplier", "pelanggan", "ekspedisi", "satuan",
 		// ruang.id_unit_kerja references unit_kerja, so ruang has to go first.
 		// user_role.id_unit_kerja references unit_kerja too (isu #12 fase 3), so

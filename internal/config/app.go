@@ -55,6 +55,7 @@ func Bootstrap(config *BootstrapConfig) {
 	saldoAwalRepository := repository.NewSaldoAwalRepository()
 	penjualanRepository := repository.NewPenjualanRepository()
 	dokumenRepository := repository.NewDokumenRepository()
+	productGambarRepository := repository.NewProductGambarRepository()
 	periodeRepository := repository.NewPeriodeRepository()
 	stokOpnameRepository := repository.NewStokOpnameRepository()
 	presensiRepository := repository.NewPresensiRepository()
@@ -100,7 +101,7 @@ func Bootstrap(config *BootstrapConfig) {
 	// only the resource they answer for belongs to product.
 	productUseCase := usecase.NewProductUseCase(
 		config.DB, config.Log, config.Validate, productRepository, pembelianRepository,
-		kartuStokRepository, ruangRepository, unitKerjaRepository,
+		kartuStokRepository, ruangRepository, unitKerjaRepository, productGambarRepository,
 	)
 	// PeriodeUseCase is book closing. It is the module closest to master data — no
 	// number, no lines, no posting — and it holds one repository, because closing a
@@ -252,6 +253,13 @@ func Bootstrap(config *BootstrapConfig) {
 		dokumenConfig.MaxUkuranByte, dokumenConfig.OrphanTTL,
 	)
 
+	// Product pictures share dokumen's storage and size limit: one directory, already
+	// mounted on both web and worker, rather than a second one to keep in step.
+	productGambarUseCase := usecase.NewProductGambarUseCase(
+		config.DB, config.Log, config.Validate, productGambarRepository, dokumenStorage,
+		dokumenConfig.MaxUkuranByte,
+	)
+
 	// OCR pembelian via Gemini (isu #39). geminiConfig.APIKey empty is a supported,
 	// ordinary state — unlike jwt.secret, nothing here Fatals — and
 	// ocrPembelianController stays nil in that case, the same shape docsController
@@ -333,6 +341,10 @@ func Bootstrap(config *BootstrapConfig) {
 	dokumenController := deliveryhttp.NewDokumenController(config.Log, dokumenUseCase)
 	periodeController := deliveryhttp.NewPeriodeController(config.Log, periodeUseCase)
 	productController := deliveryhttp.NewProductController(config.Log, productUseCase)
+	productGambarController := deliveryhttp.NewProductGambarController(config.Log, productGambarUseCase)
+	siplahController := deliveryhttp.NewSiplahController(config.Log, usecase.NewSiplahPengajuanUseCase(
+		config.DB, config.Log, config.Validate, repository.NewSiplahPengajuanRepository(),
+	))
 	presensiController := deliveryhttp.NewPresensiController(config.Log, presensiUseCase)
 	pembelianController := deliveryhttp.NewPembelianController(config.Log, pembelianUseCase)
 	susulanController := deliveryhttp.NewPenerimaanSusulanController(config.Log, susulanUseCase)
@@ -385,6 +397,9 @@ func Bootstrap(config *BootstrapConfig) {
 		PelangganController:    pelangganController,
 		RoleController:         roleController,
 		UserController:         userController,
+
+		ProductGambarController: productGambarController,
+		SiplahController:        siplahController,
 	}
 	routeConfig.Setup()
 }

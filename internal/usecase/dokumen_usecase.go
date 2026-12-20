@@ -118,69 +118,22 @@ func (c *DokumenUseCase) Upload(ctx context.Context, request *model.UploadDokume
 		return nil, err
 	}
 
-	if request.Berkas == nil {
-		return nil, model.Invalid("berkas is required")
-	}
-
-	// The multipart header's own size, checked first only to refuse an obviously
-	// oversized upload before touching the disk. It is client-supplied, so it decides
-	// nothing on its own — the limit that holds is the io.LimitReader below.
-	if request.UkuranDilaporkan > c.MaxUkuranByte {
-		return nil, model.Invalid(fmt.Sprintf(
-			"berkas melebihi batas unggah %d byte", c.MaxUkuranByte,
-		))
-	}
-
-	kepala, err := bacaKepala(request.Berkas)
+	berkas, err := simpanBerkas(
+		ctx, c.Storage, c.Log, request.Berkas, request.UkuranDilaporkan, c.MaxUkuranByte,
+		mimeDiizinkan, "jenis berkas tidak didukung; hanya JPEG, PNG, dan PDF",
+	)
 	if err != nil {
 		return nil, err
 	}
 
-	// The type comes from the bytes, never from the Content-Type header: that header
-	// is entirely the caller's to write, and believing it means a .exe announced as
-	// image/png is stored as one.
-	mime := sniffMime(kepala)
-
-	ekstensi, diizinkan := mimeDiizinkan[mime]
-	if !diizinkan {
-		return nil, model.Invalid("jenis berkas tidak didukung; hanya JPEG, PNG, dan PDF")
-	}
-
-	// Server-generated, so the client's filename never becomes a path. request.NamaAsli
-	// is kept as display text only, and is free to be "../../config.json" without
-	// meaning anything.
-	namaSimpan := uuid.NewString() + ekstensi
-
-	// The limit is enforced on the stream, not after the file is whole: reading first
-	// and measuring second means an attacker picks how much memory or disk the server
-	// spends. One byte over the limit is read on purpose — it is how "exactly at the
-	// limit" is told apart from "truncated here".
-	hasher := sha256.New()
-	isi := io.TeeReader(
-		io.LimitReader(io.MultiReader(bytes.NewReader(kepala), request.Berkas), c.MaxUkuranByte+1),
-		hasher,
-	)
-
-	ukuran, err := c.Storage.Tulis(ctx, namaSimpan, isi)
-	if err != nil {
-		return nil, fmt.Errorf("simpan berkas dokumen: %w", err)
-	}
-
-	if ukuran > c.MaxUkuranByte {
-		c.hapusBerkas(ctx, namaSimpan)
-
-		return nil, model.Invalid(fmt.Sprintf(
-			"berkas melebihi batas unggah %d byte", c.MaxUkuranByte,
-		))
-	}
-
-	checksum := hex.EncodeToString(hasher.Sum(nil))
+	namaSimpan := berkas.Nama
+	checksum := berkas.Checksum
 
 	dokumen := &entity.Dokumen{
 		NamaAsli:       request.NamaAsli,
 		PathSimpan:     namaSimpan,
-		Mime:           mime,
-		UkuranByte:     ukuran,
+		Mime:           berkas.Mime,
+		UkuranByte:     berkas.Ukuran,
 		ChecksumSHA256: &checksum,
 		CreatedBy:      request.ActorID,
 	}
@@ -584,16 +537,98 @@ func (c *DokumenUseCase) hapusBerkasDanTandai(ctx context.Context, tx repository
 	return nil
 }
 
-// hapusBerkas undoes a write whose row never landed. Failure is logged rather than
-// returned: the caller is already returning an error, and replacing it with this one
+// hapusBerkas undoes a write whose row never landed.
+func (c *DokumenUseCase) hapusBerkas(ctx context.Context, nama string) {
+	hapusBerkasTanpaBaris(ctx, c.Storage, c.Log, nama)
+}
+
+// hapusBerkasTanpaBaris removes a stored file no row points at. Failure is logged rather
+// than returned: the caller is already returning an error, and replacing it with this one
 // would hide why the upload actually failed. What is left behind is a file with no
 // row — invisible to the cleanup job, which works from rows, so it is worth a loud
 // line in the log.
-func (c *DokumenUseCase) hapusBerkas(ctx context.Context, nama string) {
-	if err := c.Storage.Hapus(ctx, nama); err != nil {
-		c.Log.WithError(err).WithField("path_simpan", nama).
+func hapusBerkasTanpaBaris(ctx context.Context, storage repository.DokumenStorage, log *logrus.Logger, nama string) {
+	if err := storage.Hapus(ctx, nama); err != nil {
+		log.WithError(err).WithField("path_simpan", nama).
 			Error("berkas dokumen tertinggal tanpa baris")
 	}
+}
+
+// hasilSimpanBerkas is what simpanBerkas measured about the file it stored.
+type hasilSimpanBerkas struct {
+	Nama     string
+	Mime     string
+	Ukuran   int64
+	Checksum string
+}
+
+// simpanBerkas checks one upload and writes it to storage under a generated name. It is
+// the single path an uploaded byte takes to disk, shared by dokumen and product_gambar,
+// so the rules below cannot hold for one and lapse for the other. The caller owns the
+// row, and removes the file when the row fails.
+func simpanBerkas(
+	ctx context.Context, storage repository.DokumenStorage, log *logrus.Logger,
+	berkas io.Reader, ukuranDilaporkan, maksUkuran int64,
+	mimeSah map[string]string, pesanMime string,
+) (*hasilSimpanBerkas, error) {
+	if berkas == nil {
+		return nil, model.Invalid("berkas is required")
+	}
+
+	// The multipart header's own size, checked first only to refuse an obviously
+	// oversized upload before touching the disk. It is client-supplied, so it decides
+	// nothing on its own — the limit that holds is the io.LimitReader below.
+	if ukuranDilaporkan > maksUkuran {
+		return nil, model.Invalid(fmt.Sprintf("berkas melebihi batas unggah %d byte", maksUkuran))
+	}
+
+	kepala, err := bacaKepala(berkas)
+	if err != nil {
+		return nil, err
+	}
+
+	// The type comes from the bytes, never from the Content-Type header: that header
+	// is entirely the caller's to write, and believing it means a .exe announced as
+	// image/png is stored as one.
+	mime := sniffMime(kepala)
+
+	ekstensi, diizinkan := mimeSah[mime]
+	if !diizinkan {
+		return nil, model.Invalid(pesanMime)
+	}
+
+	// Server-generated, so the client's filename never becomes a path. The original is
+	// kept by the caller as display text only, and is free to be "../../config.json"
+	// without meaning anything.
+	nama := uuid.NewString() + ekstensi
+
+	// The limit is enforced on the stream, not after the file is whole: reading first
+	// and measuring second means an attacker picks how much memory or disk the server
+	// spends. One byte over the limit is read on purpose — it is how "exactly at the
+	// limit" is told apart from "truncated here".
+	hasher := sha256.New()
+	isi := io.TeeReader(
+		io.LimitReader(io.MultiReader(bytes.NewReader(kepala), berkas), maksUkuran+1),
+		hasher,
+	)
+
+	ukuran, err := storage.Tulis(ctx, nama, isi)
+	if err != nil {
+		return nil, fmt.Errorf("simpan berkas: %w", err)
+	}
+
+	if ukuran > maksUkuran {
+		hapusBerkasTanpaBaris(ctx, storage, log, nama)
+
+		return nil, model.Invalid(fmt.Sprintf("berkas melebihi batas unggah %d byte", maksUkuran))
+	}
+
+	return &hasilSimpanBerkas{
+		Nama:     nama,
+		Mime:     mime,
+		Ukuran:   ukuran,
+		Checksum: hex.EncodeToString(hasher.Sum(nil)),
+	}, nil
 }
 
 // bacaKepala reads the first bytes of an upload, which is what the content sniffing

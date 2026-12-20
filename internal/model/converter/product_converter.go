@@ -22,6 +22,9 @@ func ProductToResponse(product *entity.Product) *model.ProductResponse {
 		CreatedBy:       product.CreatedBy,
 		UpdatedAt:       product.UpdatedAt,
 		UpdatedBy:       product.UpdatedBy,
+		Thumbnail:       product.Thumbnail,
+
+		ProductSpesifikasi: model.ProductSpesifikasi(product.ProductSpesifikasi),
 	}
 
 	// Left nil on list reads, where the children are not fetched, so `omitempty`
@@ -37,6 +40,11 @@ func ProductToResponse(product *entity.Product) *model.ProductResponse {
 	if product.UnitKerja != nil {
 		unitKerja := ProductUnitKerjaToResponses(product.UnitKerja)
 		response.UnitKerja = &unitKerja
+	}
+
+	if product.Gambar != nil {
+		gambar := ProductGambarToResponses(product.Gambar)
+		response.Gambar = &gambar
 	}
 
 	return response

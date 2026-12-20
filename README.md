@@ -13,7 +13,7 @@ An inventory-centric ERP backend for retail and distribution: purchasing, sales,
 - **Period closing and stock-count freezes**, both enforced inside the ledger trigger, so no module can bypass them.
 - **Multi-outlet scoping.** A grant is a `(role, unit_kerja)` pair, and each session acts as exactly one active grant. Writes are validated and reads are filtered against that unit.
 - **Auth.** Short-lived JWT access tokens, revocable refresh tokens stored in Redis, and per-`(ip, username)` login throttling.
-- **Background worker** with three daily jobs: orphan-attachment cleanup, ledger-chain reconciliation, and auto-closing forgotten attendance clock-outs.
+- **Background worker** with three daily jobs: orphan-attachment cleanup, ledger-chain reconciliation, and auto-closing forgotten attendance clock-outs. A fourth, optional SIPLah sync job mirrors the seller's product list into `siplah_product` and, when switched on, creates queued products on that storefront.
 - **Optional OCR.** Gemini reads photos of supplier invoices and proposes a purchase form without writing anything.
 
 ## Modules
@@ -98,7 +98,7 @@ migrate -path db/migrations_postgres -database "$DSN" up
 for f in db/seeder_postgres/*.sql; do psql "$DSN" -f "$f"; done
 ```
 
-The seeders are idempotent. They install rooms, units of measure, the three roles (`SUPERADMIN`, `CASHIER`, `INVENTARIS`), the superadmin user, and a starter catalog of 585 products with no stock.
+The seeders are idempotent. They install rooms, units of measure, the three roles (`SUPERADMIN`, `CASHIER`, `INVENTARIS`), the superadmin user, and a starter catalog of 585 products plus 453 more taken from the SIPLah storefront, all with no stock.
 
 **Run:**
 

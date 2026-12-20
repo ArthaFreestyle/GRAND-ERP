@@ -38,7 +38,7 @@ Do **not** model a transaction document on a master slice; the concerns barely o
 - Module path `Arthafreestyle/ERP` (no domain prefix); internal imports `Arthafreestyle/ERP/internal/...`
 - Go 1.25.0 — required by Fiber v3.4.0, which refuses to build on 1.24
 - Auth: bearer JWT, role guards per route, active session context. See "Authentication and authorization" and "Unit kerja (isu #12)"
-- `cmd/worker` has three jobs: the orphan-attachment sweep, — isu #25 — the `kartu_stok` balance-chain reconciliation, and — isu #40 fase 5 — the `presensi` `LUPA_PULANG` sweep. Scheduler is a `time.Ticker` per job in `internal/config/worker.go`, wired by `BootstrapWorker` — the counterpart of `Bootstrap`, so "wiring happens only in `internal/config`" still holds. All three are daily, so none forced a move to a cron library
+- `cmd/worker` has three jobs: the orphan-attachment sweep, — isu #25 — the `kartu_stok` balance-chain reconciliation, and — isu #40 fase 5 — the `presensi` `LUPA_PULANG` sweep. Scheduler is a `time.Ticker` per job in `internal/config/worker.go`, wired by `BootstrapWorker` — the counterpart of `Bootstrap`, so "wiring happens only in `internal/config`" still holds. All three are daily, so none forced a move to a cron library. A fourth, optional job, `sinkronisasi-siplah`, is scheduled (hourly) only when `siplah.email`/`siplah.password` are set, and so far holds a seller session and mirrors the product list: `SiplahClient` fetches `/api/public/csrf-cookie`, posts `/api/seller/login`, keeps the cookies in memory, and reuses them while `/api/seller/check` accepts them. It sits behind the `SiplahGateway` interface, as `FakturReader` does; `SiplahUseCase.Sinkron` then walks every page of `/api/seller/products` until an empty one (the portal reports no total) and upserts into `siplah_product` (migration `000031`) in one transaction opened only after the whole walk succeeded. **That table is a mirror, not master data**: no foreign key to `product`, `qty_tersedia` is a storefront figure and never stock, and a row whose `disinkronkan_at` trails the table's `MAX` was absent from the last walk (nothing is deleted). **The link to `product` is its own table, `product_kanal`** `(kanal, id_listing)` (migrations `000033`–`000034`): SIPLah Tokoladang is one sales channel among several, two channels may use the same listing id, and one product may have several listings. `id_listing` carries no foreign key because the mirror is empty when seeder `007` runs. See "Kanal penjualan: SIPLah Tokoladang"
 - Not built: captcha — isu #24 fase 4 chose per-`(ip, username)` rate limiting in Redis instead, a decision, not an oversight, see "Authentication and authorization". Self password change, logout, refresh tokens, and session revocation shipped in isu #24; an access token itself remains unrevocable by design, now bounded by `jwt.ttl_minutes` (15, down from 60) rather than by nothing
 - Every master slice fills `created_by`/`updated_by` from `middleware.SessionFrom` now (isu #23) — `product` and `pembelian` were the first, and the pattern is `product_controller.go`'s: the controller reads the session and overwrites the DTO's `ActorID` (`json:"-"`) unconditionally after binding. `role` and `user` are `SUPERADMIN`-only so `created_by` is always present there except the seeded superadmin row itself, written straight to the database with no caller and `NULL` forever by design
 
@@ -117,7 +117,7 @@ migrate create -ext sql -dir db/migrations_postgres -seq <name>
 
 Migration `000001` creates only the shared `set_updated_at()` trigger function — every table with `updated_at` reuses it.
 
-Seeders live in `db/seeder_postgres/` (`001_ruang`, `002_satuan`, `003_role`, `004_superadmin`), applied separately, idempotent (`ON CONFLICT DO NOTHING`). **Their conflict target must name the index expression** — `ON CONFLICT (lower(kode))`, not `(kode)` — since migration `000009` moved master uniqueness onto `lower(...)`.
+Seeders live in `db/seeder_postgres/` (`001_ruang`, `002_satuan`, `003_role`, `004_superadmin`, `005_product`, `006_product_siplah` — SIPLah listings that 005 does not already carry, matched by name, `kode_barang = SIPLAH-<listing id>`, `007_product_siplah_link`, and `008_siplah_kategori`), applied separately, idempotent (`ON CONFLICT DO NOTHING`). **Their conflict target must name the index expression** — `ON CONFLICT (lower(kode))`, not `(kode)` — since migration `000009` moved master uniqueness onto `lower(...)`.
 
 ## Architecture
 
@@ -460,6 +460,27 @@ Three tables, one slice: `product`, `product_satuan`, `product_harga_jual`.
 - **`GET /pos/product` filters by the requested ROOM's unit** (`EXISTS`, never a join), so the screen offers what the nota would accept. `GET /product` (the master list) is deliberately unfiltered. `ProductResponse.UnitKerja` is `*[]` so a list read drops the key while a product carried by no unit still says `[]`.
 - **Not done, on purpose:** no `?id_unit_kerja=` filter on `GET /product`, and no check on `Update` of `penjualan`/`pemakaian`/`mutasi` when `id_ruang` changes on a draft with lines — `Posting` refuses it anyway.
 
+### Gambar produk and thumbnail (migration 000032)
+
+`product_gambar` holds a product's pictures; `product.thumbnail` is the **id** of one of them, never a copied path. Built ahead of pushing products to SIPLah.
+
+- **`product_thumbnail_fkey` is composite, `(id, thumbnail) → product_gambar (id_product, id)`**, so a product cannot use another product's picture. The two tables therefore point at each other: move or clear the thumbnail before deleting its row (`truncateMaster` nulls it first).
+- **A product with any picture always has a thumbnail.** The first upload takes the role, and deleting it hands the role to the oldest left. Every change runs under `LockProduct` (`FOR NO KEY UPDATE`, which does not block postings' foreign-key checks).
+- **Not a `dokumen` row**: attachment removal is governed by the parent's `DRAFT` status, which a product lacks. The bytes do share `dokumen.storage_path` (mounted on `web` and `worker`) and the one upload path, `simpanBerkas`. JPEG and PNG only, at most ten per product.
+- `thumbnail` is on list reads, `gambar` on detail only. The stored file is the original; no resized copy is made.
+
+### Kanal penjualan: SIPLah Tokoladang (migration 000034)
+
+Creating products on a storefront that is not ours. Everything named `siplah_*` is **this one channel**; another SIPLah or a marketplace asks for other fields and gets its own queue table, client and route prefix under `/kanal/...`, sharing only `product_kanal`.
+
+- **`siplah_pengajuan` is a queue a person fills, never a side effect of `POST /product`.** Category and tax status cannot be guessed, and the portal makes the seller declare them correct under sanction. `PUT .../pengajuan` takes up to 120 rows, all or nothing. Name, SKU, price, unit and the goods' own description are read from `product` at send time.
+- **What describes the goods lives on `product`, what describes the offer lives in the channel's queue** (migration `000035`). `deskripsi`, `berat_gram`, `panjang_cm`/`lebar_cm`/`tinggi_cm`, `is_domestik`, `is_umkm`, `garansi` are the same on every channel; category, tax id, storefront quantity, minimum order, condition and shipping are this one's. All are nullable, and **`NULL` means "not filled in", never 0 or false**: `siapkanSiplah` refuses the product, naming every gap, both when queueing and when sending. Weight and size are per base unit. A blank text is stored as `NULL`.
+- **`siplah.kirim_produk` is off by default**, since turning it on publishes to the live storefront. The worker sends at most 120 per run, one request every `siplah.jeda_kirim`: the portal's Excel upload appears to be parsed in the browser and posted row by row, so there is no known bulk endpoint.
+- **`MENGIRIM` is committed before the request leaves, and the error type decides what follows.** `ErrSiplahProdukDitolak` → `GAGAL`, carry on. `ErrSiplahBelumTerkirim` (401, 419, 429…) → back to `ANTRE`, stop. Anything else means nobody knows, so the row **stays in `MENGIRIM` and is never resent automatically**; `TautkanTertunda` settles it after the next full walk. Returning it to `ANTRE` would list the product twice.
+- **That settlement matches by name**, on an unlinked listing first seen after sending, because the portal's list returns no SKU.
+- `id_pajak` 0 means PPN applies and sends `taxed: "1"`; every other id is an exemption. `qty_tersedia` is a storefront figure and never stock.
+- **Pictures are not sent**: the create body has no field for them and the upload request has not been seen. Services (`Jasa`) are refused for the same reason.
+
 ### Users and roles (migration 000010)
 
 One user holds many grants; `user_role` is the only record of that. What a user *may* do is the union of every grant they hold; what a **session** authorizes as is exactly one of them at a time. **Don't conflate the two.**
@@ -713,7 +734,7 @@ Pick the template by shape from the table at the top of this file. Do not copy a
 
 **Every module that writes `kartu_stok` — including any built after this one — must call `usecase.periksaRuangBeku` at `Posting` and `Batal`, naming the room(s) it writes into.** The freeze itself needs no code (the trigger is unconditional); what a new module can forget is the *message*. **If the module pre-locks balances** (`KartuStokRepository.KunciSaldo` before the insert loop), it must also take `RuangRepository.LockShared` on every room it touches, **before** `KunciSaldo`.
 
-**Master data gets no `DELETE`** — every master table is referenced by transaction tables, so deleting a used row either fails on a foreign key or destroys the audit trail. Retire with `is_aktif = false`. Four exceptions: `user_role` (a join table nothing references), `dokumen` (soft — the row stays with `deleted_at`, only the file goes), `product_harga_jual` (hard — the row it may remove is one no document has ever referenced, so there is no trail to lose), and `product_unit_kerja` (a join row no document references — see "Katalog produk per unit kerja").
+**Master data gets no `DELETE`** — every master table is referenced by transaction tables, so deleting a used row either fails on a foreign key or destroys the audit trail. Retire with `is_aktif = false`. Five exceptions: `user_role` (a join table nothing references), `dokumen` (soft — the row stays with `deleted_at`, only the file goes), `product_harga_jual` (hard — the row it may remove is one no document has ever referenced, so there is no trail to lose), `product_unit_kerja` (a join row no document references — see "Katalog produk per unit kerja"), and `product_gambar` (hard, file and row — only `product.thumbnail` points at it).
 
 ### PostgreSQL specifics
 

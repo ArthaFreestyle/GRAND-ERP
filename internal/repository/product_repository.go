@@ -20,12 +20,26 @@ func NewProductRepository() *ProductRepository {
 
 // productColumns is the write-side list for INSERT/UPDATE ... RETURNING.
 const productColumns = `id, kode_barang, nama, id_satuan_dasar, stok_minimum, is_aktif,
-	created_at, created_by, updated_at, updated_by`
+	created_at, created_by, updated_at, updated_by, thumbnail,
+	deskripsi, berat_gram, panjang_cm, lebar_cm, tinggi_cm, is_domestik, is_umkm, garansi`
 
 // productReadColumns adds the base unit's name, resolved by the join in productFrom.
 // Fetching it per row would be an N+1.
 const productReadColumns = `p.id, p.kode_barang, p.nama, p.id_satuan_dasar, p.stok_minimum,
-	p.is_aktif, p.created_at, p.created_by, p.updated_at, p.updated_by, s.nama`
+	p.is_aktif, p.created_at, p.created_by, p.updated_at, p.updated_by, p.thumbnail,
+	p.deskripsi, p.berat_gram, p.panjang_cm, p.lebar_cm, p.tinggi_cm, p.is_domestik, p.is_umkm,
+	p.garansi, s.nama`
+
+// productTujuan is the scan side of productColumns, and of productReadColumns up to the
+// joined unit name.
+func productTujuan(p *entity.Product) []any {
+	return []any{
+		&p.ID, &p.KodeBarang, &p.Nama, &p.IDSatuanDasar, &p.StokMinimum, &p.IsAktif,
+		&p.CreatedAt, &p.CreatedBy, &p.UpdatedAt, &p.UpdatedBy, &p.Thumbnail,
+		&p.Deskripsi, &p.BeratGram, &p.PanjangCM, &p.LebarCM, &p.TinggiCM,
+		&p.IsDomestik, &p.IsUMKM, &p.Garansi,
+	}
+}
 
 // productFrom joins satuan INNER, not LEFT: product.id_satuan_dasar is NOT NULL and
 // carries a foreign key, so a product without a base unit cannot exist. An outer join
@@ -43,30 +57,47 @@ const productFilter = `
 	  AND ($2::BOOLEAN IS NULL OR p.is_aktif = $2)`
 
 // ProductPatch carries a partial update. kode_barang and id_satuan_dasar are absent by
-// design — see model.UpdateProductRequest for why. Every field here is NOT NULL, so
-// COALESCE is correct and no presence flag is needed.
+// design — see model.UpdateProductRequest for why. The first three are NOT
+// NULL, so COALESCE is correct for them; the rest may be cleared, so each carries a
+// Set flag.
 type ProductPatch struct {
 	Nama        *string
 	StokMinimum *int64
 	IsAktif     *bool
 	UpdatedBy   *int64
+
+	SetDeskripsi  bool
+	Deskripsi     *string
+	SetBeratGram  bool
+	BeratGram     *int64
+	SetPanjangCM  bool
+	PanjangCM     *int64
+	SetLebarCM    bool
+	LebarCM       *int64
+	SetTinggiCM   bool
+	TinggiCM      *int64
+	SetIsDomestik bool
+	IsDomestik    *bool
+	SetIsUMKM     bool
+	IsUMKM        *bool
+	SetGaransi    bool
+	Garansi       *string
 }
 
 func (r *ProductRepository) Create(ctx context.Context, db DBTX, product *entity.Product) error {
 	const query = `
-		INSERT INTO product (kode_barang, nama, id_satuan_dasar, stok_minimum, is_aktif, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO product (kode_barang, nama, id_satuan_dasar, stok_minimum, is_aktif, created_by,
+			deskripsi, berat_gram, panjang_cm, lebar_cm, tinggi_cm, is_domestik, is_umkm, garansi)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		RETURNING ` + productColumns
 
 	err := db.QueryRowContext(
 		ctx, query,
 		product.KodeBarang, product.Nama, product.IDSatuanDasar,
 		product.StokMinimum, product.IsAktif, product.CreatedBy,
-	).Scan(
-		&product.ID, &product.KodeBarang, &product.Nama, &product.IDSatuanDasar,
-		&product.StokMinimum, &product.IsAktif,
-		&product.CreatedAt, &product.CreatedBy, &product.UpdatedAt, &product.UpdatedBy,
-	)
+		product.Deskripsi, product.BeratGram, product.PanjangCM, product.LebarCM, product.TinggiCM,
+		product.IsDomestik, product.IsUMKM, product.Garansi,
+	).Scan(productTujuan(product)...)
 	if err != nil {
 		return fmt.Errorf("insert product: %w", err)
 	}
@@ -81,12 +112,7 @@ func (r *ProductRepository) FindByID(ctx context.Context, db DBTX, id int64) (*e
 
 	product := new(entity.Product)
 
-	err := db.QueryRowContext(ctx, query, id).Scan(
-		&product.ID, &product.KodeBarang, &product.Nama, &product.IDSatuanDasar,
-		&product.StokMinimum, &product.IsAktif,
-		&product.CreatedAt, &product.CreatedBy, &product.UpdatedAt, &product.UpdatedBy,
-		&product.NamaSatuanDasar,
-	)
+	err := db.QueryRowContext(ctx, query, id).Scan(append(productTujuan(product), &product.NamaSatuanDasar)...)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +150,15 @@ func (r *ProductRepository) Update(ctx context.Context, db DBTX, id int64, patch
 			nama         = COALESCE($2, nama),
 			stok_minimum = COALESCE($3, stok_minimum),
 			is_aktif     = COALESCE($4, is_aktif),
-			updated_by   = $5
+			updated_by   = $5,
+			deskripsi    = CASE WHEN $6::BOOLEAN THEN $7 ELSE deskripsi END,
+			berat_gram   = CASE WHEN $8::BOOLEAN THEN $9 ELSE berat_gram END,
+			panjang_cm   = CASE WHEN $10::BOOLEAN THEN $11 ELSE panjang_cm END,
+			lebar_cm     = CASE WHEN $12::BOOLEAN THEN $13 ELSE lebar_cm END,
+			tinggi_cm    = CASE WHEN $14::BOOLEAN THEN $15 ELSE tinggi_cm END,
+			is_domestik  = CASE WHEN $16::BOOLEAN THEN $17 ELSE is_domestik END,
+			is_umkm      = CASE WHEN $18::BOOLEAN THEN $19 ELSE is_umkm END,
+			garansi      = CASE WHEN $20::BOOLEAN THEN $21 ELSE garansi END
 		WHERE id = $1
 		RETURNING ` + productColumns
 
@@ -133,11 +167,15 @@ func (r *ProductRepository) Update(ctx context.Context, db DBTX, id int64, patch
 	err := db.QueryRowContext(
 		ctx, query, id,
 		patch.Nama, patch.StokMinimum, patch.IsAktif, patch.UpdatedBy,
-	).Scan(
-		&product.ID, &product.KodeBarang, &product.Nama, &product.IDSatuanDasar,
-		&product.StokMinimum, &product.IsAktif,
-		&product.CreatedAt, &product.CreatedBy, &product.UpdatedAt, &product.UpdatedBy,
-	)
+		patch.SetDeskripsi, patch.Deskripsi,
+		patch.SetBeratGram, patch.BeratGram,
+		patch.SetPanjangCM, patch.PanjangCM,
+		patch.SetLebarCM, patch.LebarCM,
+		patch.SetTinggiCM, patch.TinggiCM,
+		patch.SetIsDomestik, patch.IsDomestik,
+		patch.SetIsUMKM, patch.IsUMKM,
+		patch.SetGaransi, patch.Garansi,
+	).Scan(productTujuan(product)...)
 	if err != nil {
 		return nil, err
 	}
@@ -181,12 +219,7 @@ func (r *ProductRepository) Search(ctx context.Context, db DBTX, search string, 
 	for rows.Next() {
 		var product entity.Product
 
-		if err := rows.Scan(
-			&product.ID, &product.KodeBarang, &product.Nama, &product.IDSatuanDasar,
-			&product.StokMinimum, &product.IsAktif,
-			&product.CreatedAt, &product.CreatedBy, &product.UpdatedAt, &product.UpdatedBy,
-			&product.NamaSatuanDasar,
-		); err != nil {
+		if err := rows.Scan(append(productTujuan(&product), &product.NamaSatuanDasar)...); err != nil {
 			return nil, 0, fmt.Errorf("scan product: %w", err)
 		}
 

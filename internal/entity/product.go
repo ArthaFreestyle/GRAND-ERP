@@ -22,12 +22,35 @@ type Product struct {
 	UpdatedAt     time.Time
 	UpdatedBy     *int64
 
+	// Thumbnail is the id of one of this product's own product_gambar rows, nil when it
+	// has no picture.
+	Thumbnail *int64
+
+	ProductSpesifikasi
+
 	// Not columns of product. Filled by the read queries, the way
 	// Supplier.NamaPembuat is.
 	NamaSatuanDasar string
 	Satuan          []ProductSatuan
 	HargaJual       []ProductHargaJual
 	UnitKerja       []ProductUnitKerja
+	Gambar          []ProductGambar
+}
+
+// ProductSpesifikasi is what describes the goods themselves, the same on every sales
+// channel. Nil means nobody has filled it in, which is not the same as 0 or false: a
+// channel that requires a field refuses the product rather than sending a guess.
+//
+// Weight and size are for one base unit, like the price a channel is sent.
+type ProductSpesifikasi struct {
+	Deskripsi  *string
+	BeratGram  *int64
+	PanjangCM  *int64
+	LebarCM    *int64
+	TinggiCM   *int64
+	IsDomestik *bool
+	IsUMKM     *bool
+	Garansi    *string
 }
 
 // ProductSatuan maps product_satuan: how many base units one alternative unit holds.
