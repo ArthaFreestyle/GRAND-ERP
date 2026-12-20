@@ -74,6 +74,10 @@ type ProductUseCase struct {
 	// UnitKerjaRepository validates that a catalog membership names an active unit —
 	// the foreign key cannot tell a retired unit from a live one.
 	UnitKerjaRepository *repository.UnitKerjaRepository
+
+	// ProductGambarRepository fills the pictures on a detail read; ProductGambarUseCase
+	// owns every write to them.
+	ProductGambarRepository *repository.ProductGambarRepository
 }
 
 func NewProductUseCase(
@@ -85,6 +89,7 @@ func NewProductUseCase(
 	kartuStokRepository *repository.KartuStokRepository,
 	ruangRepository *repository.RuangRepository,
 	unitKerjaRepository *repository.UnitKerjaRepository,
+	productGambarRepository *repository.ProductGambarRepository,
 ) *ProductUseCase {
 	return &ProductUseCase{
 		DB:                  db,
@@ -95,6 +100,8 @@ func NewProductUseCase(
 		KartuStokRepository: kartuStokRepository,
 		RuangRepository:     ruangRepository,
 		UnitKerjaRepository: unitKerjaRepository,
+
+		ProductGambarRepository: productGambarRepository,
 	}
 }
 
@@ -141,7 +148,11 @@ func (c *ProductUseCase) Create(ctx context.Context, request *model.CreateProduc
 		StokMinimum:   request.StokMinimum,
 		IsAktif:       true,
 		CreatedBy:     request.ActorID,
+
+		ProductSpesifikasi: entity.ProductSpesifikasi(request.ProductSpesifikasi),
 	}
+	product.Deskripsi = kosongJadiNil(product.Deskripsi)
+	product.Garansi = kosongJadiNil(product.Garansi)
 
 	if err := c.ProductRepository.Create(ctx, tx, product); err != nil {
 		// A bad id_satuan_dasar arrives as a foreign-key violation. Answering 400
@@ -386,8 +397,8 @@ func (c *ProductUseCase) Get(ctx context.Context, request *model.GetProductReque
 	return c.detail(ctx, request.ID)
 }
 
-// detail loads a product and its three children (units, prices, catalog membership).
-// Four queries, independent of how many rows come back.
+// detail loads a product and its four children (units, prices, catalog
+// membership, pictures). Five queries, independent of how many rows come back.
 func (c *ProductUseCase) detail(ctx context.Context, id int64) (*model.ProductResponse, error) {
 	product, err := c.ProductRepository.FindByID(ctx, c.DB, id)
 	if err != nil {
@@ -411,9 +422,15 @@ func (c *ProductUseCase) detail(ctx context.Context, id int64) (*model.ProductRe
 		return nil, err
 	}
 
+	gambar, err := c.ProductGambarRepository.FindByProduct(ctx, c.DB, id)
+	if err != nil {
+		return nil, err
+	}
+
 	product.Satuan = satuan
 	product.HargaJual = hargaJual
 	product.UnitKerja = unitKerja
+	product.Gambar = gambar
 
 	return converter.ProductToResponse(product), nil
 }
@@ -423,7 +440,7 @@ func (c *ProductUseCase) Update(ctx context.Context, request *model.UpdateProduc
 		return nil, err
 	}
 
-	// All three columns are NOT NULL: changeable, never clearable.
+	// These three columns are NOT NULL: changeable, never clearable.
 	if request.Nama.Clears() {
 		return nil, model.Invalid("nama cannot be null")
 	}
@@ -439,11 +456,33 @@ func (c *ProductUseCase) Update(ctx context.Context, request *model.UpdateProduc
 		StokMinimum: request.StokMinimum.Value,
 		IsAktif:     request.IsAktif.Value,
 		UpdatedBy:   &request.ActorID,
+
+		SetDeskripsi:  request.Deskripsi.Present,
+		Deskripsi:     request.Deskripsi.Value,
+		SetBeratGram:  request.BeratGram.Present,
+		BeratGram:     request.BeratGram.Value,
+		SetPanjangCM:  request.PanjangCM.Present,
+		PanjangCM:     request.PanjangCM.Value,
+		SetLebarCM:    request.LebarCM.Present,
+		LebarCM:       request.LebarCM.Value,
+		SetTinggiCM:   request.TinggiCM.Present,
+		TinggiCM:      request.TinggiCM.Value,
+		SetIsDomestik: request.IsDomestik.Present,
+		IsDomestik:    request.IsDomestik.Value,
+		SetIsUMKM:     request.IsUMKM.Present,
+		IsUMKM:        request.IsUMKM.Value,
+		SetGaransi:    request.Garansi.Present,
+		Garansi:       request.Garansi.Value,
 	}
+	patch.Deskripsi = kosongJadiNil(patch.Deskripsi)
+	patch.Garansi = kosongJadiNil(patch.Garansi)
 
 	// An empty body would still fire the updated_at trigger, recording a change that
 	// never happened.
-	if patch.Nama == nil && patch.StokMinimum == nil && patch.IsAktif == nil {
+	if patch.Nama == nil && patch.StokMinimum == nil && patch.IsAktif == nil &&
+		!patch.SetDeskripsi && !patch.SetBeratGram && !patch.SetPanjangCM &&
+		!patch.SetLebarCM && !patch.SetTinggiCM && !patch.SetIsDomestik &&
+		!patch.SetIsUMKM && !patch.SetGaransi {
 		return nil, model.Invalid("no fields to update")
 	}
 
@@ -453,6 +492,20 @@ func (c *ProductUseCase) Update(ctx context.Context, request *model.UpdateProduc
 	}
 
 	return c.detail(ctx, product.ID)
+}
+
+// kosongJadiNil stores a blank text as NULL, so "not filled in" has one spelling.
+func kosongJadiNil(s *string) *string {
+	if s == nil {
+		return nil
+	}
+
+	rapi := strings.TrimSpace(*s)
+	if rapi == "" {
+		return nil
+	}
+
+	return &rapi
 }
 
 // AddSatuan registers one more conversion unit on an existing product.

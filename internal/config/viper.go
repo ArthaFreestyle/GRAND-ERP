@@ -91,6 +91,16 @@ func NewViper() *viper.Viper {
 	cfg.SetDefault("gemini.model", "gemini-3.6-flash")
 	cfg.SetDefault("gemini.timeout_seconds", 60)
 
+	// SIPLah sync. email and password have no default; without them the job is not
+	// scheduled — see NewSiplahConfig. Hourly, because the portal's session lives two
+	// hours: each run lands inside the previous one's and reuses it.
+	cfg.SetDefault("siplah.base_url", "https://seller-siplah.tokoladang.co.id")
+	cfg.SetDefault("siplah.interval", "1h")
+	cfg.SetDefault("siplah.timeout_seconds", 30)
+	// Off by default: turning it on publishes to a live storefront.
+	cfg.SetDefault("siplah.kirim_produk", false)
+	cfg.SetDefault("siplah.jeda_kirim", "3s")
+
 	if err := cfg.ReadInConfig(); err != nil {
 		panic(fmt.Errorf("config: cannot read config.json: %w", err))
 	}

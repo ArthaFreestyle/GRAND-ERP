@@ -2,6 +2,19 @@ package model
 
 import "time"
 
+// ProductSpesifikasi describes the goods themselves, for any sales channel. Every field is
+// optional and null means "not filled in". Weight and size are for one base unit.
+type ProductSpesifikasi struct {
+	Deskripsi  *string `json:"deskripsi" validate:"omitempty,max=10000"`
+	BeratGram  *int64  `json:"berat_gram" validate:"omitempty,min=0"`
+	PanjangCM  *int64  `json:"panjang_cm" validate:"omitempty,min=0"`
+	LebarCM    *int64  `json:"lebar_cm" validate:"omitempty,min=0"`
+	TinggiCM   *int64  `json:"tinggi_cm" validate:"omitempty,min=0"`
+	IsDomestik *bool   `json:"is_domestik"`
+	IsUMKM     *bool   `json:"is_umkm"`
+	Garansi    *string `json:"garansi" validate:"omitempty,max=1000"`
+}
+
 type ProductResponse struct {
 	ID              int64  `json:"id"`
 	KodeBarang      string `json:"kode_barang"`
@@ -10,6 +23,12 @@ type ProductResponse struct {
 	NamaSatuanDasar string `json:"nama_satuan_dasar,omitempty"`
 	StokMinimum     int64  `json:"stok_minimum"`
 	IsAktif         bool   `json:"is_aktif"`
+
+	// Thumbnail is the id of the product_gambar that represents the product, null when it
+	// has none. On list reads too, so a product grid needs no second query.
+	Thumbnail *int64 `json:"thumbnail"`
+
+	ProductSpesifikasi
 
 	// Satuan and HargaJual are filled on detail reads only; a list would need a
 	// query per row otherwise. Always arrays when present, never null.
@@ -21,6 +40,9 @@ type ProductResponse struct {
 	// fetched) drops the key, while a pointer to an empty slice — a product carried by
 	// no unit at all — still says `[]`, which `omitempty` on a plain slice cannot.
 	UnitKerja *[]ProductUnitKerjaResponse `json:"unit_kerja,omitempty"`
+
+	// Gambar is filled on detail reads only, a pointer for the reason UnitKerja is.
+	Gambar *[]ProductGambarResponse `json:"gambar,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`
 	CreatedBy int64     `json:"created_by"`
@@ -77,6 +99,8 @@ type CreateProductRequest struct {
 	StokMinimum   int64                        `json:"stok_minimum" validate:"min=0"`
 	Satuan        []CreateProductSatuanRequest `json:"satuan" validate:"omitempty,max=32,dive"`
 
+	ProductSpesifikasi
+
 	// AktifIDUnitKerja is filled from the session's active grant by the controller,
 	// never from the body. It decides which catalog the product starts in: a session
 	// active in a unit starts it in that unit only; nil (a global session) starts it in
@@ -113,6 +137,16 @@ type UpdateProductRequest struct {
 	Nama        Optional[string] `json:"nama" validate:"omitempty,max=255"`
 	StokMinimum Optional[int64]  `json:"stok_minimum" validate:"omitempty,min=0"`
 	IsAktif     Optional[bool]   `json:"is_aktif"`
+
+	// Nullable, unlike the three above: null clears them.
+	Deskripsi  Optional[string] `json:"deskripsi" validate:"omitempty,max=10000"`
+	BeratGram  Optional[int64]  `json:"berat_gram" validate:"omitempty,min=0"`
+	PanjangCM  Optional[int64]  `json:"panjang_cm" validate:"omitempty,min=0"`
+	LebarCM    Optional[int64]  `json:"lebar_cm" validate:"omitempty,min=0"`
+	TinggiCM   Optional[int64]  `json:"tinggi_cm" validate:"omitempty,min=0"`
+	IsDomestik Optional[bool]   `json:"is_domestik"`
+	IsUMKM     Optional[bool]   `json:"is_umkm"`
+	Garansi    Optional[string] `json:"garansi" validate:"omitempty,max=1000"`
 }
 
 // SetProductUnitKerjaRequest replaces the whole set of unit catalogs a product is in.

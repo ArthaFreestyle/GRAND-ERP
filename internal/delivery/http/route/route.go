@@ -58,6 +58,9 @@ type RouteConfig struct {
 	PelangganController    *deliveryhttp.PelangganController
 	RoleController         *deliveryhttp.RoleController
 	UserController         *deliveryhttp.UserController
+
+	ProductGambarController *deliveryhttp.ProductGambarController
+	SiplahController        *deliveryhttp.SiplahController
 }
 
 func (c *RouteConfig) Setup() {
@@ -288,6 +291,20 @@ func (c *RouteConfig) setupAuthRoute() {
 	// replaces the whole set (PUT), the rule grants and lines already follow. Taking a
 	// product out of a unit that still holds its stock is refused in the usecase.
 	api.Put("/product/:id/unit-kerja", inventaris, c.ProductController.SetUnitKerja)
+
+	// gambar and thumbnail: goods master data again, so writes sit with INVENTARIS. There
+	// is no list route; GET /product/:id already carries the pictures' metadata.
+	api.Get("/product/:id/gambar/:id_gambar", c.ProductGambarController.Isi)
+	api.Post("/product/:id/gambar", inventaris, c.ProductGambarController.Upload)
+	api.Delete("/product/:id/gambar/:id_gambar", inventaris, c.ProductGambarController.Delete)
+	api.Put("/product/:id/thumbnail", inventaris, c.ProductGambarController.SetThumbnail)
+
+	// One sales channel, hence the prefix: another SIPLah asks for other fields and gets
+	// its own. Queueing is goods data like the product itself; the worker does the sending.
+	api.Get("/kanal/siplah-tokoladang/kategori", c.SiplahController.Kategori)
+	api.Get("/kanal/siplah-tokoladang/pengajuan", c.SiplahController.List)
+	api.Put("/kanal/siplah-tokoladang/pengajuan", inventaris, c.SiplahController.Ajukan)
+	api.Delete("/kanal/siplah-tokoladang/pengajuan/:id_product", inventaris, c.SiplahController.Hapus)
 
 	// harga-jual (isu #8): GET resolves which version is in force, open to any
 	// authenticated caller like every other read; POST/PATCH/DELETE mutate the price

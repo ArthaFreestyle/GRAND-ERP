@@ -1,0 +1,69 @@
+package config
+
+import (
+	"strings"
+	"time"
+
+	"github.com/sirupsen/logrus"
+	"github.com/spf13/viper"
+)
+
+// SiplahConfig carries the SIPLah sync job's settings. Worker-only.
+type SiplahConfig struct {
+	BaseURL  string
+	Email    string
+	Password string
+	Interval time.Duration
+	Timeout  time.Duration
+
+	// KirimProduk lets the job create queued products on the live storefront, one
+	// request every JedaKirim.
+	KirimProduk bool
+	JedaKirim   time.Duration
+}
+
+// Aktif reports whether the sync has an account to run as.
+func (c *SiplahConfig) Aktif() bool {
+	return c.Email != "" && c.Password != ""
+}
+
+// NewSiplahConfig reads the siplah.* settings. Missing credentials follow
+// NewGeminiConfig rather than jwt.secret: the sync is simply not scheduled, since a
+// worker that refuses to boot would take the other jobs down with it. A bad interval
+// or timeout is still fatal, but only when the job is actually going to run.
+func NewSiplahConfig(cfg *viper.Viper, log *logrus.Logger) *SiplahConfig {
+	siplah := &SiplahConfig{
+		BaseURL: cfg.GetString("siplah.base_url"),
+		Email:   strings.TrimSpace(cfg.GetString("siplah.email")),
+		// Not trimmed: a space can be a legitimate part of a password.
+		Password: cfg.GetString("siplah.password"),
+		Interval: cfg.GetDuration("siplah.interval"),
+		Timeout:  time.Duration(cfg.GetInt64("siplah.timeout_seconds")) * time.Second,
+
+		KirimProduk: cfg.GetBool("siplah.kirim_produk"),
+		JedaKirim:   cfg.GetDuration("siplah.jeda_kirim"),
+	}
+
+	if !siplah.Aktif() {
+		return siplah
+	}
+
+	if siplah.Interval <= 0 {
+		log.WithField("siplah.interval", cfg.GetString("siplah.interval")).
+			Fatal("siplah.interval must be a positive duration, e.g. \"1h\"")
+	}
+
+	// Zero means "no timeout" to net/http, which would let one hung request stall the
+	// job forever.
+	if siplah.Timeout <= 0 {
+		log.Fatal("siplah.timeout_seconds must be positive")
+	}
+
+	// Without a pause the job would hammer a server that is not ours.
+	if siplah.KirimProduk && siplah.JedaKirim <= 0 {
+		log.WithField("siplah.jeda_kirim", cfg.GetString("siplah.jeda_kirim")).
+			Fatal("siplah.jeda_kirim must be a positive duration, e.g. \"3s\"")
+	}
+
+	return siplah
+}
