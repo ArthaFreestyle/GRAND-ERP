@@ -153,6 +153,7 @@ func (c *ProductUseCase) Create(ctx context.Context, request *model.CreateProduc
 	}
 	product.Deskripsi = kosongJadiNil(product.Deskripsi)
 	product.Garansi = kosongJadiNil(product.Garansi)
+	product.Merek = kosongJadiNil(product.Merek)
 
 	if err := c.ProductRepository.Create(ctx, tx, product); err != nil {
 		// A bad id_satuan_dasar arrives as a foreign-key violation. Answering 400
@@ -473,16 +474,19 @@ func (c *ProductUseCase) Update(ctx context.Context, request *model.UpdateProduc
 		IsUMKM:        request.IsUMKM.Value,
 		SetGaransi:    request.Garansi.Present,
 		Garansi:       request.Garansi.Value,
+		SetMerek:      request.Merek.Present,
+		Merek:         request.Merek.Value,
 	}
 	patch.Deskripsi = kosongJadiNil(patch.Deskripsi)
 	patch.Garansi = kosongJadiNil(patch.Garansi)
+	patch.Merek = kosongJadiNil(patch.Merek)
 
 	// An empty body would still fire the updated_at trigger, recording a change that
 	// never happened.
 	if patch.Nama == nil && patch.StokMinimum == nil && patch.IsAktif == nil &&
 		!patch.SetDeskripsi && !patch.SetBeratGram && !patch.SetPanjangCM &&
 		!patch.SetLebarCM && !patch.SetTinggiCM && !patch.SetIsDomestik &&
-		!patch.SetIsUMKM && !patch.SetGaransi {
+		!patch.SetIsUMKM && !patch.SetGaransi && !patch.SetMerek {
 		return nil, model.Invalid("no fields to update")
 	}
 

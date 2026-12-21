@@ -13,6 +13,7 @@ type ProductSpesifikasi struct {
 	IsDomestik *bool   `json:"is_domestik"`
 	IsUMKM     *bool   `json:"is_umkm"`
 	Garansi    *string `json:"garansi" validate:"omitempty,max=1000"`
+	Merek      *string `json:"merek" validate:"omitempty,max=255"`
 }
 
 type ProductResponse struct {
@@ -147,6 +148,7 @@ type UpdateProductRequest struct {
 	IsDomestik Optional[bool]   `json:"is_domestik"`
 	IsUMKM     Optional[bool]   `json:"is_umkm"`
 	Garansi    Optional[string] `json:"garansi" validate:"omitempty,max=1000"`
+	Merek      Optional[string] `json:"merek" validate:"omitempty,max=255"`
 }
 
 // SetProductUnitKerjaRequest replaces the whole set of unit catalogs a product is in.

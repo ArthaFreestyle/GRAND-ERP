@@ -99,6 +99,7 @@ func NewViper() *viper.Viper {
 	cfg.SetDefault("siplah.timeout_seconds", 30)
 	// Off by default: turning it on publishes to a live storefront.
 	cfg.SetDefault("siplah.kirim_produk", false)
+	cfg.SetDefault("siplah.nonaktifkan_produk", false)
 	cfg.SetDefault("siplah.jeda_kirim", "3s")
 
 	if err := cfg.ReadInConfig(); err != nil {

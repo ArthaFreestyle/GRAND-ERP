@@ -3,7 +3,9 @@ package usecase_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"os"
 	"testing"
 	"time"
 
@@ -25,6 +27,32 @@ type siplahGatewayPalsu struct {
 	// dibuat records every product sent; galatBuat fails the one with that SKU.
 	dibuat    []repository.SiplahProdukBaru
 	galatBuat map[string]error
+	// diunggah records every upload as "nama mime bytes"; galatUnggah fails them all.
+	diunggah    []string
+	galatUnggah error
+	// dinonaktifkan records every status change as "id status"; galatStatus fails that id.
+	dinonaktifkan []string
+	galatStatus   map[int64]error
+	etalase       []entity.SiplahEtalase
+}
+
+func (g *siplahGatewayPalsu) DaftarEtalase(context.Context) ([]entity.SiplahEtalase, error) {
+	return g.etalase, nil
+}
+
+func (g *siplahGatewayPalsu) UbahStatusProduk(_ context.Context, id int64, status string) error {
+	g.dinonaktifkan = append(g.dinonaktifkan, fmt.Sprintf("%d %s", id, status))
+
+	return g.galatStatus[id]
+}
+
+func (g *siplahGatewayPalsu) UnggahGambar(_ context.Context, nama, mime string, isi []byte) (string, error) {
+	g.diunggah = append(g.diunggah, fmt.Sprintf("%s %s %d", nama, mime, len(isi)))
+	if g.galatUnggah != nil {
+		return "", g.galatUnggah
+	}
+
+	return fmt.Sprintf("merchant/1/product/%d.jpg", len(g.diunggah)), nil
 }
 
 func (g *siplahGatewayPalsu) BuatProduk(_ context.Context, p *repository.SiplahProdukBaru) (*entity.SiplahProduct, error) {
@@ -60,12 +88,24 @@ func (g *siplahGatewayPalsu) Login(context.Context, string, string) (*repository
 }
 
 func sinkronSiplah(g *siplahGatewayPalsu) *usecase.SiplahUseCase {
+	return sinkronSiplahDi(g, os.TempDir())
+}
+
+// sinkronSiplahDi reads pictures from dir, which must be the app's own dokumenDir for a
+// test whose products have any.
+func sinkronSiplahDi(g *siplahGatewayPalsu, dir string) *usecase.SiplahUseCase {
+	storage, err := repository.NewLocalDokumenStorage(dir)
+	if err != nil {
+		panic(err)
+	}
+
 	log := logrus.New()
 	log.SetOutput(io.Discard)
 
 	return usecase.NewSiplahUseCase(
 		testDB, log, g, repository.NewSiplahProductRepository(),
 		repository.NewSiplahPengajuanRepository(), "a@b.c", "rahasia", true, time.Millisecond,
+		repository.NewProductGambarRepository(), storage,
 	)
 }
 

@@ -70,9 +70,12 @@ func siapkanSiplah(c *entity.SiplahCalonProduk, a *entity.SiplahPengajuan) (*rep
 		return nil, "lengkapi dulu di data produk: " + strings.Join(kurang, ", ")
 	}
 
-	garansi := ""
+	garansi, merek := "", ""
 	if c.Garansi != nil {
 		garansi = *c.Garansi
+	}
+	if c.Merek != nil {
+		merek = *c.Merek
 	}
 
 	return &repository.SiplahProdukBaru{
@@ -88,6 +91,7 @@ func siapkanSiplah(c *entity.SiplahCalonProduk, a *entity.SiplahPengajuan) (*rep
 		IsDomestik: *c.IsDomestik,
 		IsUMKM:     *c.IsUMKM,
 		Garansi:    garansi,
+		Merek:      merek,
 		Pengajuan:  *a,
 	}, ""
 }
@@ -156,6 +160,15 @@ func (c *SiplahPengajuanUseCase) Ajukan(ctx context.Context, request *model.Ajuk
 		return nil, err
 	}
 
+	etalase, err := c.SiplahPengajuanRepository.FindEtalase(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	adaEtalase := make(map[int64]struct{}, len(etalase))
+	for _, e := range etalase {
+		adaEtalase[e.ID] = struct{}{}
+	}
+
 	for i := range request.Items {
 		item := &request.Items[i]
 
@@ -171,6 +184,13 @@ func (c *SiplahPengajuanUseCase) Ajukan(ctx context.Context, request *model.Ajuk
 		// Only the goods form has been seen on the wire, so a service is not guessed at.
 		if strings.HasPrefix(nama, "Jasa") {
 			return nil, model.Invalid(fmt.Sprintf("%s: kategori jasa belum didukung", p.KodeBarang))
+		}
+
+		if item.IDEtalase != nil {
+			if _, ada := adaEtalase[*item.IDEtalase]; !ada {
+				return nil, model.Invalid(fmt.Sprintf(
+					"%s: etalase SIPLah %d tidak ada pada sinkronisasi terakhir", p.KodeBarang, *item.IDEtalase))
+			}
 		}
 
 		if p.Tertaut {
@@ -235,6 +255,21 @@ func (c *SiplahPengajuanUseCase) SearchKategori(ctx context.Context, request *mo
 	}
 
 	return responses, pageMetadata(&request.PageRequest, total), nil
+}
+
+// Etalase lists the seller's shelves as of the last sync. Empty until the worker has run.
+func (c *SiplahPengajuanUseCase) Etalase(ctx context.Context) ([]model.SiplahEtalaseResponse, error) {
+	list, err := c.SiplahPengajuanRepository.FindEtalase(ctx, c.DB)
+	if err != nil {
+		return nil, err
+	}
+
+	responses := make([]model.SiplahEtalaseResponse, len(list))
+	for i, e := range list {
+		responses[i] = model.SiplahEtalaseResponse{ID: e.ID, Nama: e.Nama}
+	}
+
+	return responses, nil
 }
 
 // Hapus withdraws a queued product. Once it may have reached the portal the row stays.

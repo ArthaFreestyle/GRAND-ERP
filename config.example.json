@@ -62,6 +62,7 @@
     "interval": "1h",
     "timeout_seconds": 30,
     "kirim_produk": false,
+    "nonaktifkan_produk": false,
     "jeda_kirim": "3s"
   },
   "jwt": {

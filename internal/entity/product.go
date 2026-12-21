@@ -51,6 +51,7 @@ type ProductSpesifikasi struct {
 	IsDomestik *bool
 	IsUMKM     *bool
 	Garansi    *string
+	Merek      *string
 }
 
 // ProductSatuan maps product_satuan: how many base units one alternative unit holds.

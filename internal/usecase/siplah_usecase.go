@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
+	"slices"
 	"strconv"
 	"time"
 
@@ -42,6 +44,15 @@ type SiplahUseCase struct {
 	Password                  string
 	KirimProduk               bool
 	JedaKirim                 time.Duration
+
+	// The pictures sent with a product are read from the same store the web server
+	// writes them to.
+	ProductGambarRepository *repository.ProductGambarRepository
+	Storage                 repository.DokumenStorage
+
+	// NonaktifkanProduk lets the job switch off the listings of retired products. Set by
+	// BootstrapWorker; off unless configured.
+	NonaktifkanProduk bool
 }
 
 func NewSiplahUseCase(
@@ -49,6 +60,7 @@ func NewSiplahUseCase(
 	siplahProductRepository *repository.SiplahProductRepository,
 	siplahPengajuanRepository *repository.SiplahPengajuanRepository, email, password string,
 	kirimProduk bool, jedaKirim time.Duration,
+	productGambarRepository *repository.ProductGambarRepository, storage repository.DokumenStorage,
 ) *SiplahUseCase {
 	return &SiplahUseCase{
 		DB:                      db,
@@ -61,6 +73,9 @@ func NewSiplahUseCase(
 		Password:                  password,
 		KirimProduk:               kirimProduk,
 		JedaKirim:                 jedaKirim,
+
+		ProductGambarRepository: productGambarRepository,
+		Storage:                 storage,
 	}
 }
 
@@ -68,6 +83,10 @@ func NewSiplahUseCase(
 // the number of products mirrored.
 func (c *SiplahUseCase) Sinkron(ctx context.Context) (int, error) {
 	if err := c.pastikanLogin(ctx); err != nil {
+		return 0, err
+	}
+
+	if err := c.sinkronEtalase(ctx); err != nil {
 		return 0, err
 	}
 
@@ -81,11 +100,57 @@ func (c *SiplahUseCase) Sinkron(ctx context.Context) (int, error) {
 		return n, err
 	}
 
+	if c.NonaktifkanProduk {
+		if err := c.nonaktifkanListing(ctx); err != nil {
+			return n, err
+		}
+	}
+
 	if !c.KirimProduk {
 		return n, nil
 	}
 
 	return n, c.kirimAntrean(ctx)
+}
+
+// nonaktifkanListing makes the storefront follow a product retired here. One way only: a
+// listing switched off on the portal while its product is still active may have been
+// switched off by hand, and only a person knows whether it should come back.
+//
+// The mirror's own status is the record of what is left to do, so nothing needs a queue:
+// a request whose answer is lost is simply sent again after the next walk.
+func (c *SiplahUseCase) nonaktifkanListing(ctx context.Context) error {
+	ids, err := c.SiplahProductRepository.FindTertautNonaktif(ctx, c.DB, siplahMaksKirim)
+	if err != nil {
+		return err
+	}
+
+	for i, id := range ids {
+		if i > 0 {
+			if err := c.jeda(ctx); err != nil {
+				return err
+			}
+		}
+
+		err := c.Gateway.UbahStatusProduk(ctx, id, entity.SiplahStatusTidakTersedia)
+		if errors.Is(err, repository.ErrSiplahProdukDitolak) {
+			// Refused for this listing alone; it is tried again next run and logged each time.
+			c.Log.WithError(err).WithField("id_listing", id).Warn("siplah: listing tidak bisa dinonaktifkan")
+
+			continue
+		}
+		if err != nil {
+			return err
+		}
+
+		if err := c.SiplahProductRepository.SetStatus(context.WithoutCancel(ctx), c.DB, id, entity.SiplahStatusTidakTersedia); err != nil {
+			return err
+		}
+
+		c.Log.WithField("id_listing", id).Info("siplah: listing dinonaktifkan mengikuti produk")
+	}
+
+	return nil
 }
 
 // selesaikanTertunda settles the products whose answer never arrived. One that is not on
@@ -130,10 +195,8 @@ func (c *SiplahUseCase) kirimAntrean(ctx context.Context) error {
 
 	for i := range siplahMaksKirim {
 		if i > 0 {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(c.JedaKirim):
+			if err := c.jeda(ctx); err != nil {
+				return err
 			}
 		}
 
@@ -190,6 +253,23 @@ func (c *SiplahUseCase) kirimSatu(ctx context.Context, pengajuan *entity.SiplahP
 		return alasan, tutup(entity.SiplahPengajuanGagal, &alasan)
 	}
 
+	baru.Gambar, err = c.unggahGambar(ctx, pengajuan.IDProduct)
+	switch {
+	case errors.Is(err, repository.ErrSiplahProdukDitolak), errors.Is(err, errGambarTakTerbaca):
+		alasan = err.Error()
+
+		return alasan, tutup(entity.SiplahPengajuanGagal, &alasan)
+	case err != nil:
+		// No product exists yet, whatever went wrong, so it goes back in the queue.
+		return "", errors.Join(err, tutup(entity.SiplahPengajuanAntre, nil))
+	}
+
+	if len(baru.Gambar) > 0 {
+		if err := c.jeda(ctx); err != nil {
+			return "", errors.Join(err, tutup(entity.SiplahPengajuanAntre, nil))
+		}
+	}
+
 	listing, err := c.Gateway.BuatProduk(ctx, baru)
 
 	switch {
@@ -206,6 +286,91 @@ func (c *SiplahUseCase) kirimSatu(ctx context.Context, pengajuan *entity.SiplahP
 	}
 
 	return "", c.catatTerkirim(simpan, pengajuan.IDProduct, listing)
+}
+
+// errGambarTakTerbaca marks a stored picture that cannot be read. Like a file the portal
+// refuses, trying again next hour would fail the same way.
+var errGambarTakTerbaca = errors.New("gambar produk tidak terbaca dari penyimpanan")
+
+// unggahGambar uploads every picture of a product, the thumbnail first because the
+// portal shows the first as the listing's own. Nothing is kept between attempts: a
+// product sent again uploads again, which leaves the earlier files unused on the
+// portal but never attaches a picture the product no longer has.
+func (c *SiplahUseCase) unggahGambar(ctx context.Context, idProduct int64) ([]string, error) {
+	gambar, err := c.ProductGambarRepository.FindByProduct(ctx, c.DB, idProduct)
+	if err != nil {
+		return nil, err
+	}
+
+	slices.SortStableFunc(gambar, func(a, b entity.ProductGambar) int {
+		switch {
+		case a.IsThumbnail == b.IsThumbnail:
+			return 0
+		case a.IsThumbnail:
+			return -1
+		default:
+			return 1
+		}
+	})
+
+	hasil := make([]string, 0, len(gambar))
+
+	for i := range gambar {
+		g := &gambar[i]
+
+		if i > 0 {
+			if err := c.jeda(ctx); err != nil {
+				return nil, err
+			}
+		}
+
+		isi, err := c.bacaGambar(ctx, g.PathSimpan)
+		if err != nil {
+			return nil, fmt.Errorf("%w: gambar %d: %w", errGambarTakTerbaca, g.ID, err)
+		}
+
+		path, err := c.Gateway.UnggahGambar(ctx, namaGambarSiplah(g), g.Mime, isi)
+		if err != nil {
+			return nil, err
+		}
+
+		hasil = append(hasil, path)
+	}
+
+	return hasil, nil
+}
+
+func (c *SiplahUseCase) bacaGambar(ctx context.Context, path string) ([]byte, error) {
+	f, err := c.Storage.Buka(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = f.Close()
+	}()
+
+	return io.ReadAll(f)
+}
+
+// namaGambarSiplah names the upload from our own id, never from nama_asli: that is
+// whatever the uploader's device called the file, and it would go into a header.
+func namaGambarSiplah(g *entity.ProductGambar) string {
+	ext := ".jpg"
+	if g.Mime == "image/png" {
+		ext = ".png"
+	}
+
+	return fmt.Sprintf("gambar-%d%s", g.ID, ext)
+}
+
+// jeda is the pause between two requests to the portal.
+func (c *SiplahUseCase) jeda(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(c.JedaKirim):
+		return nil
+	}
 }
 
 // catatTerkirim links the product to its new listing. The mirror row goes in with it so
@@ -263,6 +428,31 @@ func (c *SiplahUseCase) sinkronProduk(ctx context.Context) (int, error) {
 	}
 
 	return len(produk), nil
+}
+
+// sinkronEtalase mirrors the seller's shelves. A shelf gone from the portal keeps its row,
+// since a queued product may still name it; its stale stamp hides it from new choices.
+func (c *SiplahUseCase) sinkronEtalase(ctx context.Context) error {
+	etalase, err := c.Gateway.DaftarEtalase(ctx)
+	if err != nil {
+		return err
+	}
+
+	tx, err := c.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+
+	for i := range etalase {
+		if err := c.SiplahProductRepository.UpsertEtalase(ctx, tx, &etalase[i]); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
 }
 
 // ambilSemuaProduk walks the pages until an empty one. A listing added mid-walk pushes
