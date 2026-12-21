@@ -211,3 +211,26 @@ func TestSiplahPembeliClientMenolakHTTP(t *testing.T) {
 		t.Error("want error for plain http")
 	}
 }
+
+// A certificate this machine does not trust (here: the test server's own, its transport
+// not handed over; in real life a TLS-intercepting proxy) fails before anything is sent.
+func TestTambahKeranjangSertifikatDitolakBelumTerkirim(t *testing.T) {
+	dipanggil := false
+	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { dipanggil = true }))
+	t.Cleanup(server.Close)
+
+	client, err := NewSiplahPembeliClient(server.URL, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sesi, _ := NewSesiPembeliSiplah(cookiePembeli())
+
+	_, err = client.TambahKeranjang(context.Background(), sesi, 1, 1)
+	if !errors.Is(err, ErrSiplahBelumTerkirim) {
+		t.Errorf("err = %v, want ErrSiplahBelumTerkirim", err)
+	}
+	if dipanggil {
+		t.Error("handler reached despite the refused certificate")
+	}
+}
