@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
+	"net/textproto"
 	"net/url"
 	"strconv"
 	"strings"
@@ -220,6 +222,24 @@ type produkBaruSiplah struct {
 	Warranty           string        `json:"warranty"`
 	Unit               string        `json:"unit"`
 	Taxed              string        `json:"taxed"`
+	// Sent by the portal's own page with these empty values; kept so our request does
+	// not differ from one the backend has certainly seen.
+	ID                      *int64   `json:"id"`
+	MerchantStorageID       *int64   `json:"merchant_storage_id"`
+	Wholesales              []string `json:"wholesales"`
+	Guaranty                string   `json:"guaranty"`
+	CatalogueID             string   `json:"catalogue_id"`
+	ISBN                    string   `json:"isbn"`
+	ClassificationCatalogue string   `json:"classification_catalogue"`
+	IsKemdikbud             string   `json:"is_kemdikbud"`
+	// Left out when the product has none, as our first requests did; the portal
+	// stores a missing brand as null.
+	Brand string `json:"brand,omitempty"`
+
+	// The portal's page sends the main picture twice: alone, and first in the list.
+	// Both are left out when there is none, as the page does.
+	Image  *string  `json:"image,omitempty"`
+	Images []string `json:"images,omitempty"`
 }
 
 type dimensiSiplah struct {
@@ -260,19 +280,20 @@ func (c *SiplahClient) BuatProduk(ctx context.Context, p *SiplahProdukBaru) (*en
 		Unit:        p.Satuan,
 		// Tag 0 is "Dikenakan PPN"; every other tag names an exemption.
 		Taxed: benderaSiplah(a.IDPajak == 0),
+
+		MerchantStorageID: a.IDEtalase,
+		Wholesales:        []string{},
+		IsKemdikbud:       "0",
+		Brand:             p.Merek,
+
+		Image:  utamaSiplah(p.Gambar),
+		Images: p.Gambar,
 	})
 	if err != nil {
 		return nil, err
 	}
-
-	switch {
-	case status == http.StatusOK || status == http.StatusCreated:
-	case status == http.StatusBadRequest || status == http.StatusConflict || status == http.StatusUnprocessableEntity:
-		return nil, fmt.Errorf("%w: %w", ErrSiplahProdukDitolak, galatSiplah("buat produk", status, body))
-	case status >= 400 && status < 500 && status != http.StatusRequestTimeout:
-		return nil, fmt.Errorf("%w: %w", ErrSiplahBelumTerkirim, galatSiplah("buat produk", status, body))
-	default:
-		return nil, galatSiplah("buat produk", status, body)
+	if err := jenisGalatSiplah("buat produk", status, body); err != nil {
+		return nil, err
 	}
 
 	var baru produkSiplah
@@ -286,6 +307,108 @@ func (c *SiplahClient) BuatProduk(ctx context.Context, p *SiplahProdukBaru) (*en
 	listing := baru.keEntity()
 
 	return &listing, nil
+}
+
+func utamaSiplah(gambar []string) *string {
+	if len(gambar) == 0 {
+		return nil
+	}
+
+	return &gambar[0]
+}
+
+// jenisGalatSiplah sorts a write's answer into the three outcomes the caller treats
+// differently, and returns nil for a success.
+func jenisGalatSiplah(langkah string, status int, body []byte) error {
+	switch {
+	case status == http.StatusOK || status == http.StatusCreated:
+		return nil
+	case status == http.StatusBadRequest || status == http.StatusConflict ||
+		status == http.StatusRequestEntityTooLarge || status == http.StatusUnsupportedMediaType ||
+		status == http.StatusUnprocessableEntity:
+		return fmt.Errorf("%w: %w", ErrSiplahProdukDitolak, galatSiplah(langkah, status, body))
+	case status >= 400 && status < 500 && status != http.StatusRequestTimeout:
+		return fmt.Errorf("%w: %w", ErrSiplahBelumTerkirim, galatSiplah(langkah, status, body))
+	default:
+		return galatSiplah(langkah, status, body)
+	}
+}
+
+// UnggahGambar posts one picture the way the portal's page does: multipart, one field
+// named "file". nama must be a plain file name; it goes into a header.
+func (c *SiplahClient) UnggahGambar(ctx context.Context, nama, mime string, isi []byte) (string, error) {
+	var badan bytes.Buffer
+	w := multipart.NewWriter(&badan)
+
+	h := make(textproto.MIMEHeader)
+	h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename=%q`, nama))
+	h.Set("Content-Type", mime)
+
+	part, err := w.CreatePart(h)
+	if err != nil {
+		return "", fmt.Errorf("siplah: unggah gambar: %w", err)
+	}
+	if _, err := part.Write(isi); err != nil {
+		return "", fmt.Errorf("siplah: unggah gambar: %w", err)
+	}
+	if err := w.Close(); err != nil {
+		return "", fmt.Errorf("siplah: unggah gambar: %w", err)
+	}
+
+	status, body, err := c.kirimBadan(ctx, http.MethodPost, "/seller/upload", w.FormDataContentType(), &badan)
+	if err != nil {
+		return "", err
+	}
+	if err := jenisGalatSiplah("unggah gambar", status, body); err != nil {
+		return "", err
+	}
+
+	var hasil struct {
+		Resource string `json:"resource"`
+	}
+	if err := json.Unmarshal(body, &hasil); err != nil || hasil.Resource == "" {
+		return "", fmt.Errorf("siplah: unggah gambar: respons tidak memuat resource")
+	}
+
+	return hasil.Resource, nil
+}
+
+// DaftarEtalase reads the seller's storefront shelves, all in one answer.
+func (c *SiplahClient) DaftarEtalase(ctx context.Context) ([]entity.SiplahEtalase, error) {
+	status, body, err := c.kirim(ctx, http.MethodGet, "/seller/merchant-storages", nil)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, galatSiplah("daftar etalase", status, body)
+	}
+
+	var isi []struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(body, &isi); err != nil {
+		return nil, fmt.Errorf("siplah: daftar etalase: respons bukan daftar: %w", err)
+	}
+
+	hasil := make([]entity.SiplahEtalase, 0, len(isi))
+	for _, e := range isi {
+		hasil = append(hasil, entity.SiplahEtalase{ID: e.ID, Nama: e.Name})
+	}
+
+	return hasil, nil
+}
+
+// UbahStatusProduk is the switch on the portal's product list.
+func (c *SiplahClient) UbahStatusProduk(ctx context.Context, idListing int64, status string) error {
+	path := fmt.Sprintf("/seller/products/%d/status", idListing)
+
+	code, body, err := c.kirim(ctx, http.MethodPut, path, map[string]string{"status": status})
+	if err != nil {
+		return err
+	}
+
+	return jenisGalatSiplah("ubah status produk", code, body)
 }
 
 func benderaSiplah(b bool) string {
@@ -307,15 +430,20 @@ func teksAngka(n *json.Number) *string {
 
 // kirim sends one request and returns the status with the body already read.
 func (c *SiplahClient) kirim(ctx context.Context, method, path string, payload any) (int, []byte, error) {
-	var isi io.Reader
-	if payload != nil {
-		b, err := json.Marshal(payload)
-		if err != nil {
-			return 0, nil, fmt.Errorf("siplah: %s: %w", path, err)
-		}
-		isi = bytes.NewReader(b)
+	if payload == nil {
+		return c.kirimBadan(ctx, method, path, "", nil)
 	}
 
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return 0, nil, fmt.Errorf("siplah: %s: %w", path, err)
+	}
+
+	return c.kirimBadan(ctx, method, path, "application/json", bytes.NewReader(b))
+}
+
+// kirimBadan sends a body of any type; an empty contentType means no body.
+func (c *SiplahClient) kirimBadan(ctx context.Context, method, path, contentType string, isi io.Reader) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.base.String()+"/api"+path, isi)
 	if err != nil {
 		return 0, nil, fmt.Errorf("siplah: %s: %w", path, err)
@@ -324,8 +452,8 @@ func (c *SiplahClient) kirim(ctx context.Context, method, path string, payload a
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Origin", c.base.String())
 	req.Header.Set("Referer", c.base.String()+"/")
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 	if token := c.tokenXSRF(); token != "" {
 		req.Header.Set("X-XSRF-TOKEN", token)

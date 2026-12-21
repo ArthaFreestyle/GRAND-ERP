@@ -302,6 +302,7 @@ func (c *RouteConfig) setupAuthRoute() {
 	// One sales channel, hence the prefix: another SIPLah asks for other fields and gets
 	// its own. Queueing is goods data like the product itself; the worker does the sending.
 	api.Get("/kanal/siplah-tokoladang/kategori", c.SiplahController.Kategori)
+	api.Get("/kanal/siplah-tokoladang/etalase", c.SiplahController.Etalase)
 	api.Get("/kanal/siplah-tokoladang/pengajuan", c.SiplahController.List)
 	api.Put("/kanal/siplah-tokoladang/pengajuan", inventaris, c.SiplahController.Ajukan)
 	api.Delete("/kanal/siplah-tokoladang/pengajuan/:id_product", inventaris, c.SiplahController.Hapus)

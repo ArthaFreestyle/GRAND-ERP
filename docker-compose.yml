@@ -248,6 +248,7 @@ services:
       SIPLAH_PASSWORD: ${SIPLAH_PASSWORD:-}
       SIPLAH_INTERVAL: ${SIPLAH_INTERVAL:-1h}
       SIPLAH_KIRIM_PRODUK: ${SIPLAH_KIRIM_PRODUK:-false}
+      SIPLAH_NONAKTIFKAN_PRODUK: ${SIPLAH_NONAKTIFKAN_PRODUK:-false}
       SIPLAH_JEDA_KIRIM: ${SIPLAH_JEDA_KIRIM:-3s}
     volumes:
       - dokumen-data:/app/data/dokumen

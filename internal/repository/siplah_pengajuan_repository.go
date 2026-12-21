@@ -9,7 +9,7 @@ import (
 )
 
 // SiplahPengajuanRepository owns siplah_pengajuan, siplah_kategori, and this channel's
-// rows in product_kanal.
+// rows in product_kanal. It reads siplah_etalase, which the worker's mirror writes.
 type SiplahPengajuanRepository struct{}
 
 func NewSiplahPengajuanRepository() *SiplahPengajuanRepository {
@@ -17,13 +17,13 @@ func NewSiplahPengajuanRepository() *SiplahPengajuanRepository {
 }
 
 const siplahPengajuanColumns = `
-	a.id_product, a.id_kategori, a.id_pajak, a.qty_tersedia, a.ketersediaan,
+	a.id_product, a.id_kategori, a.id_etalase, a.id_pajak, a.qty_tersedia, a.ketersediaan,
 	a.min_pesan, a.is_bekas, a.is_ongkir,
 	a.status, a.pesan_gagal, a.dikirim_at, a.created_at, a.created_by, a.updated_at, a.updated_by`
 
 func siplahPengajuanTujuan(a *entity.SiplahPengajuan) []any {
 	return []any{
-		&a.IDProduct, &a.IDKategori, &a.IDPajak, &a.QtyTersedia, &a.Ketersediaan,
+		&a.IDProduct, &a.IDKategori, &a.IDEtalase, &a.IDPajak, &a.QtyTersedia, &a.Ketersediaan,
 		&a.MinPesan, &a.IsBekas, &a.IsOngkir,
 		&a.Status, &a.PesanGagal, &a.DikirimAt, &a.CreatedAt, &a.CreatedBy, &a.UpdatedAt, &a.UpdatedBy,
 	}
@@ -34,6 +34,7 @@ const siplahPengajuanFrom = `
 	FROM siplah_pengajuan a
 	JOIN product p ON p.id = a.id_product
 	JOIN siplah_kategori k ON k.id = a.id_kategori
+	LEFT JOIN siplah_etalase e ON e.id = a.id_etalase
 	WHERE ($1 = '' OR p.nama ILIKE '%' || $1 || '%' OR p.kode_barang ILIKE '%' || $1 || '%')
 	  AND ($2 = '' OR a.status = $2)
 	  AND ($3::BIGINT[] IS NULL OR a.id_product = ANY($3))`
@@ -49,7 +50,7 @@ func (r *SiplahPengajuanRepository) Search(ctx context.Context, db DBTX, search,
 
 	// A product may hold several listings, hence a scalar subquery rather than a join that
 	// would multiply rows.
-	const query = `SELECT ` + siplahPengajuanColumns + `, p.kode_barang, p.nama, k.nama,
+	const query = `SELECT ` + siplahPengajuanColumns + `, p.kode_barang, p.nama, k.nama, e.nama,
 		(SELECT MIN(l.id_listing) FROM product_kanal l
 		 WHERE l.id_product = a.id_product AND l.kanal = $6)` +
 		siplahPengajuanFrom + ` ORDER BY a.created_at DESC, a.id_product LIMIT $4 OFFSET $5`
@@ -64,7 +65,7 @@ func (r *SiplahPengajuanRepository) Search(ctx context.Context, db DBTX, search,
 
 	for rows.Next() {
 		var a entity.SiplahPengajuan
-		if err := rows.Scan(append(siplahPengajuanTujuan(&a), &a.KodeBarang, &a.NamaProduct, &a.NamaKategori, &a.IDListing)...); err != nil {
+		if err := rows.Scan(append(siplahPengajuanTujuan(&a), &a.KodeBarang, &a.NamaProduct, &a.NamaKategori, &a.NamaEtalase, &a.IDListing)...); err != nil {
 			return nil, 0, fmt.Errorf("scan siplah_pengajuan: %w", err)
 		}
 
@@ -104,6 +105,32 @@ func (r *SiplahPengajuanRepository) SearchKategori(ctx context.Context, db DBTX,
 	return list, total, rows.Err()
 }
 
+// FindEtalase lists the shelves the last sync saw, by name. A shelf gone from the portal is
+// left out: a product sent to it would be refused.
+func (r *SiplahPengajuanRepository) FindEtalase(ctx context.Context, db DBTX) ([]entity.SiplahEtalase, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT id, nama FROM siplah_etalase
+		WHERE disinkronkan_at = (SELECT MAX(disinkronkan_at) FROM siplah_etalase)
+		ORDER BY lower(nama), id`)
+	if err != nil {
+		return nil, fmt.Errorf("select siplah_etalase: %w", err)
+	}
+	defer rows.Close()
+
+	list := []entity.SiplahEtalase{}
+
+	for rows.Next() {
+		var e entity.SiplahEtalase
+		if err := rows.Scan(&e.ID, &e.Nama); err != nil {
+			return nil, fmt.Errorf("scan siplah_etalase: %w", err)
+		}
+
+		list = append(list, e)
+	}
+
+	return list, rows.Err()
+}
+
 // FindKategoriBatch maps the ids that exist to their names; an absent key is unknown.
 func (r *SiplahPengajuanRepository) FindKategoriBatch(ctx context.Context, db DBTX, ids []int64) (map[int64]string, error) {
 	rows, err := db.QueryContext(ctx, `SELECT id, nama FROM siplah_kategori WHERE id = ANY($1)`, ids)
@@ -134,7 +161,7 @@ func (r *SiplahPengajuanRepository) FindCalonBatch(ctx context.Context, db DBTX,
 		SELECT p.id, p.kode_barang, p.nama, p.is_aktif, s.nama, h.harga::TEXT,
 		       EXISTS (SELECT 1 FROM product_kanal l WHERE l.id_product = p.id AND l.kanal = $3),
 		       p.deskripsi, p.berat_gram, p.panjang_cm, p.lebar_cm, p.tinggi_cm,
-		       p.is_domestik, p.is_umkm, p.garansi
+		       p.is_domestik, p.is_umkm, p.garansi, p.merek
 		FROM product p
 		JOIN satuan s ON s.id = p.id_satuan_dasar
 		LEFT JOIN product_harga_jual h
@@ -155,7 +182,7 @@ func (r *SiplahPengajuanRepository) FindCalonBatch(ctx context.Context, db DBTX,
 		if err := rows.Scan(
 			&c.IDProduct, &c.KodeBarang, &c.Nama, &c.IsAktif, &c.Satuan, &c.Harga, &c.Tertaut,
 			&c.Deskripsi, &c.BeratGram, &c.PanjangCM, &c.LebarCM, &c.TinggiCM,
-			&c.IsDomestik, &c.IsUMKM, &c.Garansi,
+			&c.IsDomestik, &c.IsUMKM, &c.Garansi, &c.Merek,
 		); err != nil {
 			return nil, fmt.Errorf("scan calon siplah: %w", err)
 		}
@@ -172,10 +199,11 @@ func (r *SiplahPengajuanRepository) Simpan(ctx context.Context, db DBTX, a *enti
 	const query = `
 		INSERT INTO siplah_pengajuan (
 			id_product, id_kategori, id_pajak, qty_tersedia, ketersediaan,
-			min_pesan, is_bekas, is_ongkir, created_by
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			min_pesan, is_bekas, is_ongkir, created_by, id_etalase
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		ON CONFLICT (id_product) DO UPDATE SET
 			id_kategori  = EXCLUDED.id_kategori,
+			id_etalase   = EXCLUDED.id_etalase,
 			id_pajak     = EXCLUDED.id_pajak,
 			qty_tersedia = EXCLUDED.qty_tersedia,
 			ketersediaan = EXCLUDED.ketersediaan,
@@ -189,7 +217,7 @@ func (r *SiplahPengajuanRepository) Simpan(ctx context.Context, db DBTX, a *enti
 
 	res, err := db.ExecContext(ctx, query,
 		a.IDProduct, a.IDKategori, a.IDPajak, a.QtyTersedia, a.Ketersediaan,
-		a.MinPesan, a.IsBekas, a.IsOngkir, a.CreatedBy,
+		a.MinPesan, a.IsBekas, a.IsOngkir, a.CreatedBy, a.IDEtalase,
 	)
 	if err != nil {
 		return false, fmt.Errorf("simpan siplah_pengajuan: %w", err)

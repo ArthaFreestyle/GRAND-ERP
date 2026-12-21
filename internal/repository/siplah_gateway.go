@@ -37,6 +37,15 @@ type SiplahGateway interface {
 	// happen next: ErrSiplahProdukDitolak and ErrSiplahBelumTerkirim both guarantee
 	// nothing was created, and anything else means nobody knows.
 	BuatProduk(ctx context.Context, p *SiplahProdukBaru) (*entity.SiplahProduct, error)
+	// UnggahGambar uploads one picture and returns the portal's own path for it, which
+	// BuatProduk then names. An upload creates no product, so whatever goes wrong here
+	// the product may be sent again; ErrSiplahProdukDitolak means this file was refused.
+	UnggahGambar(ctx context.Context, nama, mime string, isi []byte) (string, error)
+	// UbahStatusProduk sets a listing's status on the storefront, e.g. "unavailable".
+	// Setting the status it already has changes nothing, so a retry is always safe.
+	UbahStatusProduk(ctx context.Context, idListing int64, status string) error
+	// DaftarEtalase lists every storefront shelf the seller has; the portal does not page it.
+	DaftarEtalase(ctx context.Context) ([]entity.SiplahEtalase, error)
 }
 
 // ErrSiplahProdukDitolak means the portal read this product and refused it. Sending the
@@ -63,6 +72,11 @@ type SiplahProdukBaru struct {
 	IsDomestik bool
 	IsUMKM     bool
 	Garansi    string // empty when there is none
+	Merek      string // empty when there is none
+
+	// Gambar holds portal paths from UnggahGambar, the listing's main picture first.
+	// Empty means the listing goes up without pictures.
+	Gambar []string
 
 	Pengajuan entity.SiplahPengajuan
 }

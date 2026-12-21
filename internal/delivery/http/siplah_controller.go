@@ -34,6 +34,15 @@ func (c *SiplahController) Kategori(ctx fiber.Ctx) error {
 	return ctx.JSON(model.WebResponse[[]model.SiplahKategoriResponse]{Data: responses, Paging: paging})
 }
 
+func (c *SiplahController) Etalase(ctx fiber.Ctx) error {
+	responses, err := c.UseCase.Etalase(ctx.Context())
+	if err != nil {
+		return err
+	}
+
+	return ctx.JSON(model.WebResponse[[]model.SiplahEtalaseResponse]{Data: responses})
+}
+
 func (c *SiplahController) List(ctx fiber.Ctx) error {
 	request := new(model.ListSiplahPengajuanRequest)
 	if err := ctx.Bind().Query(request); err != nil {

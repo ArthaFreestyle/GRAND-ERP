@@ -475,7 +475,7 @@ func truncateMaster(t *testing.T) {
 		// references satuan and users, so it has to go before both.
 		// product_unit_kerja is a join row pointing at product, unit_kerja and users
 		// (created_by) and nothing points at it, so it goes before all three.
-		"siplah_pengajuan", "siplah_kategori", "product_kanal", "product_gambar", "product_unit_kerja", "product_harga_jual", "product_satuan", "product",
+		"siplah_pengajuan", "siplah_etalase", "siplah_kategori", "product_kanal", "product_gambar", "product_unit_kerja", "product_harga_jual", "product_satuan", "product",
 		"supplier", "pelanggan", "ekspedisi", "satuan",
 		// ruang.id_unit_kerja references unit_kerja, so ruang has to go first.
 		// user_role.id_unit_kerja references unit_kerja too (isu #12 fase 3), so

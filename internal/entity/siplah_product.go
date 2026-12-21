@@ -5,6 +5,13 @@ package entity
 // storefront displays, never stock.
 //
 // Prices are text, like every other NUMERIC here, so no float64 touches them.
+// The portal's listing statuses this code acts on. Others (awaiting review, refused by
+// the admin) are the portal's to change, never ours.
+const (
+	SiplahStatusTersedia      = "available"
+	SiplahStatusTidakTersedia = "unavailable"
+)
+
 type SiplahProduct struct {
 	ID           int64
 	Nama         string

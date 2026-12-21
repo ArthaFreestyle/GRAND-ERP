@@ -19,6 +19,7 @@ const KanalSiplahTokoladang = "SIPLAH_TOKOLADANG"
 type SiplahPengajuan struct {
 	IDProduct    int64
 	IDKategori   int64
+	IDEtalase    *int64
 	IDPajak      int
 	QtyTersedia  int64 // storefront figure, never stock
 	Ketersediaan string
@@ -37,7 +38,15 @@ type SiplahPengajuan struct {
 	KodeBarang   string
 	NamaProduct  string
 	NamaKategori string
+	NamaEtalase  *string
 	IDListing    *string
+}
+
+// SiplahEtalase is one of the seller's storefront shelves (the portal's merchant storage),
+// mirrored as is.
+type SiplahEtalase struct {
+	ID   int64
+	Nama string
 }
 
 // SiplahKategori maps siplah_kategori; both fields are SIPLah's.

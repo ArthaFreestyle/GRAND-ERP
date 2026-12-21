@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -57,11 +58,11 @@ func produkSiplahSiap(t *testing.T, testApp *app, jumlah int) (actor int64, ids 
 
 // spesifikasiUji carries a zero and a false on purpose: both are answers, not gaps.
 func spesifikasiUji() model.ProductSpesifikasi {
-	deskripsi, nol, berat, ya, tidak := " Deskripsi ", int64(0), int64(250), true, false
+	deskripsi, nol, berat, ya, tidak, merek := " Deskripsi ", int64(0), int64(250), true, false, " ASUS "
 
 	return model.ProductSpesifikasi{
 		Deskripsi: &deskripsi, BeratGram: &berat, PanjangCM: &berat, LebarCM: &berat, TinggiCM: &nol,
-		IsDomestik: &ya, IsUMKM: &tidak,
+		IsDomestik: &ya, IsUMKM: &tidak, Merek: &merek,
 	}
 }
 
@@ -191,7 +192,7 @@ func TestSiplahKirimAntrean(t *testing.T) {
 		t.Fatalf("sent %d products, want 3", len(g.dibuat))
 	}
 	if p := g.dibuat[0]; p.Nama != "Produk K1" || p.Harga != "99000" || p.Satuan != "PAK" || p.SKU != "K1" ||
-		p.Deskripsi != "Deskripsi" || p.BeratGram != 250 || p.TinggiCM != 0 || !p.IsDomestik || p.IsUMKM || p.Garansi != "" {
+		p.Deskripsi != "Deskripsi" || p.BeratGram != 250 || p.TinggiCM != 0 || !p.IsDomestik || p.IsUMKM || p.Garansi != "" || p.Merek != "ASUS" {
 		t.Errorf("sent %+v", p)
 	}
 	for i, want := range []string{"TERKIRIM", "GAGAL", "TERKIRIM"} {
@@ -290,9 +291,12 @@ func TestSiplahSpesifikasiTidakLengkap(t *testing.T) {
 		return p
 	}
 
-	p := ubah(`{"berat_gram": null, "deskripsi": "  ", "garansi": "1 tahun"}`)
+	p := ubah(`{"berat_gram": null, "deskripsi": "  ", "garansi": "1 tahun", "merek": null}`)
 	if p.BeratGram != nil || p.Deskripsi != nil || p.Garansi == nil || *p.Garansi != "1 tahun" {
 		t.Errorf("after clearing: %+v", p.ProductSpesifikasi)
+	}
+	if p.Merek != nil {
+		t.Errorf("merek not cleared: %q", *p.Merek)
 	}
 	if p.PanjangCM == nil || *p.PanjangCM != 250 || p.IsUMKM == nil || *p.IsUMKM {
 		t.Errorf("untouched fields moved: %+v", p.ProductSpesifikasi)
@@ -317,5 +321,202 @@ func TestSiplahSpesifikasiTidakLengkap(t *testing.T) {
 	}
 	if len(g.dibuat) != 0 || statusSiplah(t, ids[0]) != "GAGAL" {
 		t.Errorf("sent %d, status %s; want none and GAGAL", len(g.dibuat), statusSiplah(t, ids[0]))
+	}
+}
+
+// Pictures go up first, thumbnail leading, and a refused one stops only its product.
+func TestSiplahKirimDenganGambar(t *testing.T) {
+	testApp := newApp(t)
+	actor, ids := produkSiplahSiap(t, testApp, 2)
+
+	pertama, err := unggahGambar(testApp, actor, ids[0], isiPNG)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kedua, err := unggahGambar(testApp, actor, ids[0], isiJPEG)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testApp.gambar.SetThumbnail(ctx(), &model.SetProductThumbnailRequest{
+		IDProduct: ids[0], IDGambar: kedua.ID, ActorID: actor,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unggahGambar(testApp, actor, ids[1], isiPNG); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ajukanSiplah(testApp, actor, itemSiplah(ids[0])); err != nil {
+		t.Fatal(err)
+	}
+
+	g := &siplahGatewayPalsu{}
+	if _, err := sinkronSiplahDi(g, testApp.dokumenDir).Sinkron(context.Background()); err != nil {
+		t.Fatalf("sinkron: %v", err)
+	}
+
+	want := []string{
+		fmt.Sprintf("gambar-%d.jpg image/jpeg %d", kedua.ID, len(isiJPEG)),
+		fmt.Sprintf("gambar-%d.png image/png %d", pertama.ID, len(isiPNG)),
+	}
+	if !slices.Equal(g.diunggah, want) {
+		t.Errorf("uploads = %q, want %q", g.diunggah, want)
+	}
+	if len(g.dibuat) != 1 || !slices.Equal(g.dibuat[0].Gambar, []string{"merchant/1/product/1.jpg", "merchant/1/product/2.jpg"}) {
+		t.Fatalf("created = %+v", g.dibuat)
+	}
+
+	// The second product's picture is refused, then the portal drops the connection.
+	if err := ajukanSiplah(testApp, actor, itemSiplah(ids[1])); err != nil {
+		t.Fatal(err)
+	}
+	g.galatUnggah = repository.ErrSiplahProdukDitolak
+	if _, err := sinkronSiplahDi(g, testApp.dokumenDir).Sinkron(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.dibuat) != 1 || statusSiplah(t, ids[1]) != "GAGAL" {
+		t.Fatalf("refused upload: created %d, status %s", len(g.dibuat), statusSiplah(t, ids[1]))
+	}
+
+	if err := ajukanSiplah(testApp, actor, itemSiplah(ids[1])); err != nil {
+		t.Fatal(err)
+	}
+	g.galatUnggah = errors.New("connection reset")
+	if _, err := sinkronSiplahDi(g, testApp.dokumenDir).Sinkron(context.Background()); err == nil {
+		t.Fatal("expected the run to stop")
+	}
+	if len(g.dibuat) != 1 || statusSiplah(t, ids[1]) != "ANTRE" {
+		t.Errorf("lost upload: created %d, status %s", len(g.dibuat), statusSiplah(t, ids[1]))
+	}
+}
+
+// A retired product's listing is switched off once; an active product's is left alone.
+func TestSiplahNonaktifkanListingProdukNonaktif(t *testing.T) {
+	testApp := newApp(t)
+	_, ids := produkSiplahSiap(t, testApp, 4)
+
+	if _, err := testDB.Exec(`INSERT INTO product_kanal (kanal, id_listing, id_product) VALUES
+		('SIPLAH_TOKOLADANG', '501', $1), ('SIPLAH_TOKOLADANG', '502', $2),
+		('SIPLAH_TOKOLADANG', '503', $3), ('SIPLAH_TOKOLADANG', '504', $4),
+		('SIPLAH_LAIN', '505', $1)`, ids[0], ids[1], ids[2], ids[3]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testDB.Exec(`UPDATE product SET is_aktif = false WHERE id = ANY($1)`,
+		[]int64{ids[0], ids[2], ids[3]}); err != nil {
+		t.Fatal(err)
+	}
+	sudahMati := produkSiplah(503, "1000")
+	sudahMati.Status = entity.SiplahStatusTidakTersedia
+	// 504 is not on the portal any more, and 505 belongs to another channel.
+	g := &siplahGatewayPalsu{
+		halaman:     [][]entity.SiplahProduct{{produkSiplah(501, "1000"), produkSiplah(502, "1000"), sudahMati, produkSiplah(505, "1000")}},
+		galatStatus: map[int64]error{},
+	}
+	uc := sinkronSiplah(g)
+	uc.KirimProduk = false
+	uc.NonaktifkanProduk = true
+
+	if _, err := uc.Sinkron(context.Background()); err != nil {
+		t.Fatalf("sinkron: %v", err)
+	}
+	if !slices.Equal(g.dinonaktifkan, []string{"501 unavailable"}) {
+		t.Fatalf("status changes = %q", g.dinonaktifkan)
+	}
+
+	// The portal now reports it unavailable too, so the next run has nothing to do.
+	g.halaman[0][0].Status = entity.SiplahStatusTidakTersedia
+	g.dinonaktifkan = nil
+	if _, err := uc.Sinkron(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.dinonaktifkan) != 0 {
+		t.Errorf("switched again: %q", g.dinonaktifkan)
+	}
+
+	// A refusal is logged and skipped; a broken connection stops the run.
+	g.halaman[0][0].Status = entity.SiplahStatusTersedia
+	g.halaman[0][1].ID = 504
+	g.galatStatus[501] = repository.ErrSiplahProdukDitolak
+	g.galatStatus[504] = errors.New("connection reset")
+	if _, err := uc.Sinkron(context.Background()); err == nil {
+		t.Fatal("expected the run to stop")
+	}
+	if !slices.Equal(g.dinonaktifkan, []string{"501 unavailable", "504 unavailable"}) {
+		t.Errorf("status changes = %q", g.dinonaktifkan)
+	}
+
+	uc.NonaktifkanProduk = false
+	g.dinonaktifkan, g.galatStatus = nil, nil
+	if _, err := uc.Sinkron(context.Background()); err != nil || len(g.dinonaktifkan) != 0 {
+		t.Errorf("switch off: err %v, changes %q", err, g.dinonaktifkan)
+	}
+}
+
+// A shelf is chosen from the last sync, and the one chosen is what the portal receives.
+func TestSiplahEtalase(t *testing.T) {
+	testApp := newApp(t)
+	actor, ids := produkSiplahSiap(t, testApp, 2)
+
+	pilih := func(id int64, etalase int64) model.SiplahPengajuanItem {
+		item := itemSiplah(id)
+		item.IDEtalase = &etalase
+
+		return item
+	}
+
+	if err := ajukanSiplah(testApp, actor, pilih(ids[0], 334493)); err == nil {
+		t.Fatal("shelf accepted before any sync")
+	}
+
+	g := &siplahGatewayPalsu{etalase: []entity.SiplahEtalase{{ID: 334493, Nama: "buku kelas 6"}, {ID: 369238, Nama: "Rumah tangga"}}}
+	uc := sinkronSiplah(g)
+	uc.KirimProduk = false
+	if _, err := uc.Sinkron(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	list, err := testApp.siplah.Etalase(ctx())
+	if err != nil || len(list) != 2 || list[0].Nama != "buku kelas 6" {
+		t.Fatalf("etalase = %+v, err %v", list, err)
+	}
+
+	if err := ajukanSiplah(testApp, actor, pilih(ids[0], 334493), itemSiplah(ids[1])); err != nil {
+		t.Fatal(err)
+	}
+	antre, _, err := testApp.siplah.Search(ctx(), &model.ListSiplahPengajuanRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range antre {
+		if a.IDProduct == ids[0] && (a.NamaEtalase == nil || *a.NamaEtalase != "buku kelas 6") {
+			t.Errorf("queued shelf = %v", a.NamaEtalase)
+		}
+		if a.IDProduct == ids[1] && a.IDEtalase != nil {
+			t.Errorf("no shelf chosen, got %d", *a.IDEtalase)
+		}
+	}
+
+	// The shelf disappears from the portal: it can no longer be chosen, but the product
+	// already queued keeps it and goes out with it.
+	g.etalase = g.etalase[1:]
+	uc.KirimProduk = true
+	if _, err := uc.Sinkron(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.dibuat) != 2 {
+		t.Fatalf("created %d", len(g.dibuat))
+	}
+	for _, p := range g.dibuat {
+		if p.Pengajuan.IDProduct == ids[0] && (p.Pengajuan.IDEtalase == nil || *p.Pengajuan.IDEtalase != 334493) {
+			t.Errorf("sent shelf = %v", p.Pengajuan.IDEtalase)
+		}
+		if p.Pengajuan.IDProduct == ids[1] && p.Pengajuan.IDEtalase != nil {
+			t.Errorf("unchosen shelf sent: %d", *p.Pengajuan.IDEtalase)
+		}
+	}
+
+	list, _ = testApp.siplah.Etalase(ctx())
+	if len(list) != 1 || list[0].ID != 369238 {
+		t.Errorf("after removal = %+v", list)
 	}
 }

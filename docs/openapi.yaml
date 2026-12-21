@@ -876,6 +876,7 @@ paths:
                 is_domestik: { type: boolean, nullable: true, description: Produk Indonesia. null = belum diisi. }
                 is_umkm: { type: boolean, nullable: true, description: Produk UMKM. null = belum diisi. }
                 garansi: { type: string, nullable: true, maxLength: 1000 }
+                merek: { type: string, nullable: true, maxLength: 255, description: Dikirim ke SIPLah sebagai `brand` bila terisi. }
                 satuan:
                   type: array
                   maxItems: 32
@@ -916,7 +917,7 @@ paths:
       operationId: updateProduct
       description: >
         `nama`, `stok_minimum`, dan `is_aktif` NOT NULL, jadi `null` ditolak 400. Kolom
-        deskripsi barang lainnya (`deskripsi` sampai `garansi`) boleh dikosongkan dengan
+        deskripsi barang lainnya (`deskripsi` sampai `merek`) boleh dikosongkan dengan
         `null`; teks kosong juga disimpan sebagai `null`.
 
 
@@ -946,6 +947,7 @@ paths:
                 is_domestik: { type: boolean, nullable: true, description: Produk Indonesia. null = belum diisi. }
                 is_umkm: { type: boolean, nullable: true, description: Produk UMKM. null = belum diisi. }
                 garansi: { type: string, nullable: true, maxLength: 1000 }
+                merek: { type: string, nullable: true, maxLength: 255, description: Dikirim ke SIPLah sebagai `brand` bila terisi. }
                 is_aktif: { type: boolean }
       responses:
         "200":
@@ -1204,6 +1206,32 @@ paths:
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Error" }
 
+  /api/v1/kanal/siplah-tokoladang/etalase:
+    get:
+      tags: [product]
+      summary: Etalase penjual di SIPLah Tokoladang
+      operationId: listSiplahEtalase
+      description: >-
+        Salinan daftar etalase (merchant storage) dari sinkronisasi terakhir worker, urut nama,
+        tanpa paging. Kosong sebelum worker pernah berjalan. Id-nya dipakai sebagai
+        `id_etalase` saat mengajukan produk.
+      responses:
+        "200":
+          description: Semua etalase
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer, format: int64 }
+                        nama: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+
   /api/v1/kanal/siplah-tokoladang/pengajuan:
     get:
       tags: [product]
@@ -1233,6 +1261,7 @@ paths:
                       properties:
                         id_product: { type: integer, format: int64 }
                         id_kategori: { type: integer, format: int64, description: "Id dari GET .../kategori. Kategori jasa ditolak 400." }
+                        id_etalase: { type: integer, format: int64, nullable: true, description: "merchant_storage_id dari GET .../etalase; null = tanpa etalase. Harus ada pada sinkronisasi terakhir." }
                         id_pajak: { type: integer, minimum: 0, maximum: 26, description: "Id sheet Kategori Pajak di template SIPLah. 0 = dikenakan PPN; selain itu alasan bebas PPN. 24 tidak ada." }
                         qty_tersedia: { type: integer, format: int64, minimum: 0, description: Angka etalase, bukan stok. }
                         ketersediaan: { type: string, enum: [TERSEDIA, PREORDER] }
@@ -1242,6 +1271,7 @@ paths:
                         kode_barang: { type: string }
                         nama_product: { type: string }
                         nama_kategori: { type: string }
+                        nama_etalase: { type: string, nullable: true }
                         status: { type: string, enum: [ANTRE, MENGIRIM, TERKIRIM, GAGAL] }
                         pesan_gagal: { type: string, nullable: true }
                         id_listing: { type: string, nullable: true, description: Id produk di SIPLah. }
@@ -1263,7 +1293,7 @@ paths:
 
         Nama, SKU (`kode_barang`), harga, dan satuan tidak diminta: dibaca dari produk saat
         dikirim, dengan harga jual satuan dasar yang berlaku hari itu untuk semua zona.
-        Gambar produk belum ikut terkirim.
+        Gambar produk ikut dikirim bila ada (thumbnail menjadi gambar utama), tetapi tidak wajib.
 
 
         Deskripsi, berat, dimensi, `is_domestik`, `is_umkm`, dan `garansi` juga milik produk.
@@ -1291,6 +1321,7 @@ paths:
                     properties:
                       id_product: { type: integer, format: int64, minimum: 1 }
                       id_kategori: { type: integer, format: int64, description: "Id dari GET .../kategori. Kategori jasa ditolak 400." }
+                      id_etalase: { type: integer, format: int64, nullable: true, description: "merchant_storage_id dari GET .../etalase; null = tanpa etalase. Harus ada pada sinkronisasi terakhir." }
                       id_pajak: { type: integer, minimum: 0, maximum: 26, description: "Id sheet Kategori Pajak di template SIPLah. 0 = dikenakan PPN; selain itu alasan bebas PPN. 24 tidak ada." }
                       qty_tersedia: { type: integer, format: int64, minimum: 0, description: Angka etalase, bukan stok. }
                       ketersediaan: { type: string, enum: [TERSEDIA, PREORDER] }
@@ -1312,6 +1343,7 @@ paths:
                       properties:
                         id_product: { type: integer, format: int64 }
                         id_kategori: { type: integer, format: int64, description: "Id dari GET .../kategori. Kategori jasa ditolak 400." }
+                        id_etalase: { type: integer, format: int64, nullable: true, description: "merchant_storage_id dari GET .../etalase; null = tanpa etalase. Harus ada pada sinkronisasi terakhir." }
                         id_pajak: { type: integer, minimum: 0, maximum: 26, description: "Id sheet Kategori Pajak di template SIPLah. 0 = dikenakan PPN; selain itu alasan bebas PPN. 24 tidak ada." }
                         qty_tersedia: { type: integer, format: int64, minimum: 0, description: Angka etalase, bukan stok. }
                         ketersediaan: { type: string, enum: [TERSEDIA, PREORDER] }
@@ -1321,6 +1353,7 @@ paths:
                         kode_barang: { type: string }
                         nama_product: { type: string }
                         nama_kategori: { type: string }
+                        nama_etalase: { type: string, nullable: true }
                         status: { type: string, enum: [ANTRE, MENGIRIM, TERKIRIM, GAGAL] }
                         pesan_gagal: { type: string, nullable: true }
                         id_listing: { type: string, nullable: true, description: Id produk di SIPLah. }
@@ -8152,6 +8185,7 @@ components:
         is_domestik: { type: boolean, nullable: true, description: Produk Indonesia. null = belum diisi. }
         is_umkm: { type: boolean, nullable: true, description: Produk UMKM. null = belum diisi. }
         garansi: { type: string, nullable: true, maxLength: 1000 }
+        merek: { type: string, nullable: true, maxLength: 255, description: Dikirim ke SIPLah sebagai `brand` bila terisi. }
         is_aktif: { type: boolean }
         satuan:
           type: array

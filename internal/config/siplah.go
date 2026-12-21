@@ -19,7 +19,9 @@ type SiplahConfig struct {
 	// KirimProduk lets the job create queued products on the live storefront, one
 	// request every JedaKirim.
 	KirimProduk bool
-	JedaKirim   time.Duration
+	// NonaktifkanProduk lets the job switch off the listing of a product retired here.
+	NonaktifkanProduk bool
+	JedaKirim         time.Duration
 }
 
 // Aktif reports whether the sync has an account to run as.
@@ -40,8 +42,9 @@ func NewSiplahConfig(cfg *viper.Viper, log *logrus.Logger) *SiplahConfig {
 		Interval: cfg.GetDuration("siplah.interval"),
 		Timeout:  time.Duration(cfg.GetInt64("siplah.timeout_seconds")) * time.Second,
 
-		KirimProduk: cfg.GetBool("siplah.kirim_produk"),
-		JedaKirim:   cfg.GetDuration("siplah.jeda_kirim"),
+		KirimProduk:       cfg.GetBool("siplah.kirim_produk"),
+		NonaktifkanProduk: cfg.GetBool("siplah.nonaktifkan_produk"),
+		JedaKirim:         cfg.GetDuration("siplah.jeda_kirim"),
 	}
 
 	if !siplah.Aktif() {
@@ -60,7 +63,7 @@ func NewSiplahConfig(cfg *viper.Viper, log *logrus.Logger) *SiplahConfig {
 	}
 
 	// Without a pause the job would hammer a server that is not ours.
-	if siplah.KirimProduk && siplah.JedaKirim <= 0 {
+	if (siplah.KirimProduk || siplah.NonaktifkanProduk) && siplah.JedaKirim <= 0 {
 		log.WithField("siplah.jeda_kirim", cfg.GetString("siplah.jeda_kirim")).
 			Fatal("siplah.jeda_kirim must be a positive duration, e.g. \"3s\"")
 	}

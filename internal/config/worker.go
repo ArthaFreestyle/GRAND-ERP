@@ -193,7 +193,9 @@ func BootstrapWorker(config *WorkerBootstrapConfig) *Scheduler {
 		config.DB, config.Log, siplahClient, repository.NewSiplahProductRepository(),
 		repository.NewSiplahPengajuanRepository(), siplahConfig.Email, siplahConfig.Password,
 		siplahConfig.KirimProduk, siplahConfig.JedaKirim,
+		repository.NewProductGambarRepository(), dokumenStorage,
 	)
+	siplahUseCase.NonaktifkanProduk = siplahConfig.NonaktifkanProduk
 
 	scheduler.Jobs = append(scheduler.Jobs, Job{
 		Nama:     "sinkronisasi-siplah",

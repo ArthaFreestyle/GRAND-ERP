@@ -13,6 +13,7 @@ func ItemToSiplahPengajuan(i *model.SiplahPengajuanItem, actorID int64) *entity.
 	return &entity.SiplahPengajuan{
 		IDProduct:    i.IDProduct,
 		IDKategori:   i.IDKategori,
+		IDEtalase:    i.IDEtalase,
 		IDPajak:      *i.IDPajak,
 		QtyTersedia:  *i.QtyTersedia,
 		Ketersediaan: ketersediaanSiplah[i.Ketersediaan],
@@ -35,6 +36,8 @@ func SiplahPengajuanToResponse(a *entity.SiplahPengajuan) model.SiplahPengajuanR
 		NamaProduct:  a.NamaProduct,
 		IDKategori:   a.IDKategori,
 		NamaKategori: a.NamaKategori,
+		IDEtalase:    a.IDEtalase,
+		NamaEtalase:  a.NamaEtalase,
 		IDPajak:      a.IDPajak,
 		QtyTersedia:  a.QtyTersedia,
 		Ketersediaan: ketersediaan,

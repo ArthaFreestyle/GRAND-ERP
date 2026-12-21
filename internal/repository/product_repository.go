@@ -21,14 +21,14 @@ func NewProductRepository() *ProductRepository {
 // productColumns is the write-side list for INSERT/UPDATE ... RETURNING.
 const productColumns = `id, kode_barang, nama, id_satuan_dasar, stok_minimum, is_aktif,
 	created_at, created_by, updated_at, updated_by, thumbnail,
-	deskripsi, berat_gram, panjang_cm, lebar_cm, tinggi_cm, is_domestik, is_umkm, garansi`
+	deskripsi, berat_gram, panjang_cm, lebar_cm, tinggi_cm, is_domestik, is_umkm, garansi, merek`
 
 // productReadColumns adds the base unit's name, resolved by the join in productFrom.
 // Fetching it per row would be an N+1.
 const productReadColumns = `p.id, p.kode_barang, p.nama, p.id_satuan_dasar, p.stok_minimum,
 	p.is_aktif, p.created_at, p.created_by, p.updated_at, p.updated_by, p.thumbnail,
 	p.deskripsi, p.berat_gram, p.panjang_cm, p.lebar_cm, p.tinggi_cm, p.is_domestik, p.is_umkm,
-	p.garansi, s.nama`
+	p.garansi, p.merek, s.nama`
 
 // productTujuan is the scan side of productColumns, and of productReadColumns up to the
 // joined unit name.
@@ -37,7 +37,7 @@ func productTujuan(p *entity.Product) []any {
 		&p.ID, &p.KodeBarang, &p.Nama, &p.IDSatuanDasar, &p.StokMinimum, &p.IsAktif,
 		&p.CreatedAt, &p.CreatedBy, &p.UpdatedAt, &p.UpdatedBy, &p.Thumbnail,
 		&p.Deskripsi, &p.BeratGram, &p.PanjangCM, &p.LebarCM, &p.TinggiCM,
-		&p.IsDomestik, &p.IsUMKM, &p.Garansi,
+		&p.IsDomestik, &p.IsUMKM, &p.Garansi, &p.Merek,
 	}
 }
 
@@ -82,13 +82,15 @@ type ProductPatch struct {
 	IsUMKM        *bool
 	SetGaransi    bool
 	Garansi       *string
+	SetMerek      bool
+	Merek         *string
 }
 
 func (r *ProductRepository) Create(ctx context.Context, db DBTX, product *entity.Product) error {
 	const query = `
 		INSERT INTO product (kode_barang, nama, id_satuan_dasar, stok_minimum, is_aktif, created_by,
-			deskripsi, berat_gram, panjang_cm, lebar_cm, tinggi_cm, is_domestik, is_umkm, garansi)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+			deskripsi, berat_gram, panjang_cm, lebar_cm, tinggi_cm, is_domestik, is_umkm, garansi, merek)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		RETURNING ` + productColumns
 
 	err := db.QueryRowContext(
@@ -96,7 +98,7 @@ func (r *ProductRepository) Create(ctx context.Context, db DBTX, product *entity
 		product.KodeBarang, product.Nama, product.IDSatuanDasar,
 		product.StokMinimum, product.IsAktif, product.CreatedBy,
 		product.Deskripsi, product.BeratGram, product.PanjangCM, product.LebarCM, product.TinggiCM,
-		product.IsDomestik, product.IsUMKM, product.Garansi,
+		product.IsDomestik, product.IsUMKM, product.Garansi, product.Merek,
 	).Scan(productTujuan(product)...)
 	if err != nil {
 		return fmt.Errorf("insert product: %w", err)
@@ -158,7 +160,8 @@ func (r *ProductRepository) Update(ctx context.Context, db DBTX, id int64, patch
 			tinggi_cm    = CASE WHEN $14::BOOLEAN THEN $15 ELSE tinggi_cm END,
 			is_domestik  = CASE WHEN $16::BOOLEAN THEN $17 ELSE is_domestik END,
 			is_umkm      = CASE WHEN $18::BOOLEAN THEN $19 ELSE is_umkm END,
-			garansi      = CASE WHEN $20::BOOLEAN THEN $21 ELSE garansi END
+			garansi      = CASE WHEN $20::BOOLEAN THEN $21 ELSE garansi END,
+			merek        = CASE WHEN $22::BOOLEAN THEN $23 ELSE merek END
 		WHERE id = $1
 		RETURNING ` + productColumns
 
@@ -175,6 +178,7 @@ func (r *ProductRepository) Update(ctx context.Context, db DBTX, id int64, patch
 		patch.SetIsDomestik, patch.IsDomestik,
 		patch.SetIsUMKM, patch.IsUMKM,
 		patch.SetGaransi, patch.Garansi,
+		patch.SetMerek, patch.Merek,
 	).Scan(productTujuan(product)...)
 	if err != nil {
 		return nil, err
