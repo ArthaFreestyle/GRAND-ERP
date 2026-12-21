@@ -70,3 +70,36 @@ func NewSiplahConfig(cfg *viper.Viper, log *logrus.Logger) *SiplahConfig {
 
 	return siplah
 }
+
+// SiplahPembeliConfig carries the cart fill's settings. Web-only: the fill runs in the
+// web process (see usecase.SiplahKeranjangUseCase). It needs no account of its own; each
+// request brings the buyer's session.
+type SiplahPembeliConfig struct {
+	// BaseURL is the buyer storefront, a different host from the seller portal.
+	BaseURL string
+	Timeout time.Duration
+	// Jeda is the pause between two items of one fill.
+	Jeda time.Duration
+}
+
+// NewSiplahPembeliConfig reads siplah.pembeli_base_url, siplah.jeda_keranjang, and the
+// shared siplah.timeout_seconds. Fatal on a bad value, since web cannot serve the route
+// without them and every key has a default.
+func NewSiplahPembeliConfig(cfg *viper.Viper, log *logrus.Logger) *SiplahPembeliConfig {
+	c := &SiplahPembeliConfig{
+		BaseURL: cfg.GetString("siplah.pembeli_base_url"),
+		Timeout: time.Duration(cfg.GetInt64("siplah.timeout_seconds")) * time.Second,
+		Jeda:    cfg.GetDuration("siplah.jeda_keranjang"),
+	}
+
+	if c.Timeout <= 0 {
+		log.Fatal("siplah.timeout_seconds must be positive")
+	}
+
+	if c.Jeda <= 0 {
+		log.WithField("siplah.jeda_keranjang", cfg.GetString("siplah.jeda_keranjang")).
+			Fatal("siplah.jeda_keranjang must be a positive duration, e.g. \"1s\"")
+	}
+
+	return c
+}

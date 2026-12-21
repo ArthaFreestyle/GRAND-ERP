@@ -346,6 +346,20 @@ func Bootstrap(config *BootstrapConfig) {
 		config.DB, config.Log, config.Validate, repository.NewSiplahPengajuanRepository(),
 	))
 	presensiController := deliveryhttp.NewPresensiController(config.Log, presensiUseCase)
+
+	// The SIPLah cart fill runs in this process, not the worker: the buyer's cookies may
+	// live only in the goroutine that uses them. See SiplahKeranjangUseCase.
+	siplahPembeli := NewSiplahPembeliConfig(config.Config, config.Log)
+	siplahPembeliClient, err := repository.NewSiplahPembeliClient(siplahPembeli.BaseURL, siplahPembeli.Timeout)
+	if err != nil {
+		config.Log.WithError(err).Fatal("siplah pembeli: klien tidak siap")
+	}
+	tugasRepository := repository.NewTugasRepository(config.Redis)
+	siplahKeranjangController := deliveryhttp.NewSiplahKeranjangController(config.Log, usecase.NewSiplahKeranjangUseCase(
+		config.DB, config.Log, config.Validate, siplahPembeliClient, repository.NewSiplahPengajuanRepository(),
+		tugasRepository, siplahPembeli.Jeda, siplahPembeli.Timeout,
+	))
+	tugasController := deliveryhttp.NewTugasController(config.Log, usecase.NewTugasUseCase(config.Log, tugasRepository))
 	pembelianController := deliveryhttp.NewPembelianController(config.Log, pembelianUseCase)
 	susulanController := deliveryhttp.NewPenerimaanSusulanController(config.Log, susulanUseCase)
 	returController := deliveryhttp.NewReturPembelianController(config.Log, returUseCase)
@@ -400,6 +414,9 @@ func Bootstrap(config *BootstrapConfig) {
 
 		ProductGambarController: productGambarController,
 		SiplahController:        siplahController,
+
+		SiplahKeranjangController: siplahKeranjangController,
+		TugasController:           tugasController,
 	}
 	routeConfig.Setup()
 }

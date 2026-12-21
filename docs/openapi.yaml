@@ -230,6 +230,8 @@ tags:
   - name: pelanggan
   - name: role
   - name: user
+  - name: tugas
+    description: Tugas latar belakang, dipantau dengan polling
 
 paths:
   /:
@@ -1390,6 +1392,110 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/kanal/siplah-tokoladang/keranjang:
+    post:
+      tags: [tugas]
+      summary: Isi keranjang pembeli SIPLah Tokoladang di latar belakang
+      operationId: isiSiplahKeranjang
+      description: >-
+        Memasukkan barang ke keranjang seorang pembeli SIPLah memakai sesi pembeli itu
+        sendiri (`POST /api/buyer/carts/add` di etalase pembeli), **satu per satu**, dengan
+        jeda `siplah.jeda_keranjang` di antaranya. Permintaan tidak menunggu: jawabannya
+        **202** dengan sebuah tugas berstatus `ANTRE`, lalu progresnya dipantau lewat
+        `GET /api/v1/tugas/{id}`.
+
+
+        Seluruh barang diperiksa dulu sebelum ada yang dikirim. Satu baris yang salah
+        menolak seluruh permintaan (400), jadi keranjang tidak terisi setengah.
+        `id_product` dicari listing-nya di `product_kanal`. Produk tanpa listing, atau
+        dengan lebih dari satu listing, ditolak; untuk yang kedua, kirim `id_listing`.
+        Satu listing tidak boleh muncul dua kali, karena setiap penambahan menjumlah qty
+        di keranjang.
+
+
+        `cookie` hanya disimpan di memori proses web selama tugas berjalan: tidak ditulis
+        ke Redis, database, maupun log. Akibatnya tugas yang sedang berjalan ikut hilang
+        kalau `web` direstart, dan tidak dilanjutkan.
+
+
+        Satu user hanya boleh menjalankan satu pengisian dalam satu waktu (409 menyebut
+        tugas yang masih berjalan). Hanya CASHIER.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [cookie, barang]
+              properties:
+                cookie:
+                  type: object
+                  required: [xsrf_token, api_siplah_session]
+                  description: >-
+                    Value tiap cookie pembeli untuk siplah.tokoladang.co.id, disalin dari
+                    DevTools → Application → Cookies, apa adanya (`...%3D` maupun `...=`
+                    diterima). Tiap nilai diperiksa harus berbentuk cookie terenkripsi
+                    Laravel; nilai yang terpotong, tertukar dengan cookie lain seperti
+                    `_ga`, atau ikut membawa `;` ditolak 400 dengan menyebut field-nya.
+                    `X-Xsrf-Token` diturunkan dari `xsrf_token`.
+                  properties:
+                    xsrf_token: { type: string, maxLength: 4096, description: "Cookie `XSRF-TOKEN`" }
+                    api_siplah_session: { type: string, maxLength: 4096, description: "Cookie `api_siplah_session`" }
+                    buyer_read: { type: string, maxLength: 4096, description: "Cookie `buyer_read`, opsional; dikirim bila diisi" }
+                barang:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items:
+                    type: object
+                    required: [qty]
+                    description: Isi tepat satu dari `id_product` atau `id_listing`.
+                    properties:
+                      id_product: { type: integer, format: int64, minimum: 1, description: Produk ERP, dicari listing-nya }
+                      id_listing: { type: integer, format: int64, minimum: 1, description: "`product_id` milik SIPLah" }
+                      qty: { type: integer, format: int64, minimum: 1, maximum: 1000000 }
+      responses:
+        "202":
+          description: Tugas dibuat dan dijalankan di latar belakang
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/TugasResponse" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/tugas/{id}:
+    get:
+      tags: [tugas]
+      summary: Status dan hasil sebuah tugas latar belakang
+      operationId: getTugas
+      description: >-
+        Untuk polling, misalnya setiap 2 detik sampai `status` menjadi `SELESAI` atau
+        `GAGAL`. Hanya pembuat tugas yang bisa melihatnya; untuk orang lain jawabannya 404,
+        sama dengan id yang tidak ada. Tugas kedaluwarsa 24 jam setelah penulisan
+        terakhirnya. Tugas `BERJALAN` yang `diperbarui_at`-nya berhenti bergerak sudah
+        kehilangan prosesnya karena restart dan tidak akan selesai.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Tugas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/TugasResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
 
   /api/v1/product/{id}/harga-jual:
     get:
@@ -7852,6 +7958,50 @@ components:
       schema: { type: boolean }
 
   schemas:
+    TugasResponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        jenis: { type: string, enum: [SIPLAH_KERANJANG] }
+        status:
+          type: string
+          enum: [ANTRE, BERJALAN, SELESAI, GAGAL]
+          description: >-
+            `SELESAI`: semua barang sudah dicoba; `hasil` menyebut nasib tiap barang, termasuk
+            yang ditolak. `GAGAL`: berhenti lebih awal; `error` menyebut sebabnya, `hasil`
+            tetap menyebut apa yang sudah masuk.
+        progress: { type: integer, minimum: 0, maximum: 100 }
+        pesan: { type: string, example: "Memproses barang 9/20" }
+        hasil:
+          description: Bentuknya menurut `jenis`. Untuk SIPLAH_KERANJANG ditulis ulang setelah setiap barang.
+          allOf:
+            - $ref: "#/components/schemas/SiplahKeranjangHasil"
+        error: { type: string, nullable: true }
+        dibuat_at: { type: string, format: date-time }
+        diperbarui_at: { type: string, format: date-time }
+    SiplahKeranjangHasil:
+      type: object
+      properties:
+        berhasil: { type: integer }
+        ditolak: { type: integer }
+        tidak_pasti: { type: integer }
+        belum_dikirim: { type: integer }
+        barang:
+          type: array
+          items:
+            type: object
+            properties:
+              id_product: { type: integer, format: int64, nullable: true }
+              id_listing: { type: integer, format: int64 }
+              qty: { type: integer, format: int64 }
+              status:
+                type: string
+                enum: [BELUM_DIKIRIM, BERHASIL, DITOLAK, TIDAK_PASTI]
+                description: >-
+                  `TIDAK_PASTI`: SIPLah tidak menjawab, jadi barangnya mungkin sudah atau
+                  belum masuk keranjang; periksa keranjang sebelum mengirimnya lagi.
+                  `BELUM_DIKIRIM` pada tugas `GAGAL` aman dikirim ulang.
+              pesan: { type: string }
     Dokumen:
       type: object
       description: >

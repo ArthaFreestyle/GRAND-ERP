@@ -46,7 +46,7 @@ Do **not** model a transaction document on a master slice; the concerns barely o
 
 - Go + [Fiber v3](https://github.com/gofiber/fiber)
 - PostgreSQL via `database/sql` + `jackc/pgx/v5` (through `pgx/v5/stdlib`) — **no ORM**; write SQL by hand
-- Redis — captcha sessions with TTL
+- Redis — refresh tokens, login throttling, and background-task state, all with TTL
 - viper + logrus; migrations by [golang-migrate](https://github.com/golang-migrate/migrate)
 
 ## Commands
@@ -156,7 +156,7 @@ One envelope, `model.WebResponse[T]`, one error path:
 Controller boilerplate is fixed — copy it verbatim; these strings are part of the contract:
 
 - `ctx.Bind().Body(...)` failure → `model.Invalid("malformed request body")`; `.Query(...)` → `"malformed query parameters"`; `strconv.ParseInt(ctx.Params("id"), ...)` → `"id must be an integer"`.
-- Create answers `fiber.StatusCreated`; everything else 200 via a bare `ctx.JSON`.
+- Create answers `fiber.StatusCreated`; everything else 200 via a bare `ctx.JSON`. The one exception is a route that only starts a background task, which answers `fiber.StatusAccepted` (see "Keranjang pembeli SIPLah").
 - **`WebResponse.Data` deliberately has no `omitempty`.** An empty slice is "empty" to `encoding/json`, so omitempty would drop the key on exactly the page with no rows and break a client reading `data.length`. The cost is `"data": null` on errors; keep it.
 - Pagination defaults are `PageRequest.Normalize` (page 1, size 20, capped at 100). The usecase calls it; the controller does not.
 
@@ -483,6 +483,21 @@ Creating products on a storefront that is not ours. Everything named `siplah_*` 
 - **Pictures go up before the product**: each `product_gambar` file is posted to `/api/seller/upload` (thumbnail first, named `gambar-<id>.<ext>`, never `nama_asli`) and the returned paths are sent as `image` (the first) and `images`. A picture is optional. An upload creates nothing, so any failure is safe to retry: a refused file or one unreadable from storage marks the product `GAGAL`, anything else puts it back in `ANTRE` and stops the run. Paths are not kept between attempts, so a retry uploads again and leaves the earlier files unused on the portal. Every request, upload or create, waits `siplah.jeda_kirim` after the one before.
 - **A product retired here (`is_aktif = false`) switches its listing to `unavailable`** (`PUT /api/seller/products/{id}/status`) when `siplah.nonaktifkan_produk` is on (off by default). Only listings linked through `product_kanal`, still `available`, and present in the last walk; at most 120 a run, `siplah.jeda_kirim` apart. **One way only**: reactivating a product never reopens its listing, because one switched off on the portal may have been switched off by hand. No queue — the mirror's `status` is the record: it is set on success, a refusal is logged and retried next run, and anything else stops the run and is retried after the next walk, which is safe because the call is idempotent.
 - **Services (`Jasa`) are refused**: only the goods form has been seen on the wire.
+
+### Keranjang pembeli SIPLah and background tasks (no migration)
+
+`POST /api/v1/kanal/siplah-tokoladang/keranjang` puts items into a **buyer's** cart on the SIPLah storefront (`siplah.pembeli_base_url`, a different host from the seller portal), using cookies that buyer handed over. It answers **202** with a task. `GET /api/v1/tugas/{id}` is how the client polls it. This is the first route answering 202 and the first background task the web process runs.
+
+- **The buyer's cookies live only in the goroutine that uses them.** They are that buyer's login. No row, no Redis key and no log line holds them, which is why the fill runs in `web` and not in the worker: handing work to the worker would mean writing the cookies down. The cost, stated in the docs: a restart of `web` abandons a running task. Its `diperbarui_at` stops moving, and it is never resumed.
+- **Task state is in Redis (`tugas:<uuid>`, 24h TTL from the last write), not PostgreSQL.** A task is a progress report. What it did lives in the cart it filled. `TugasRepository` stores bytes (the `LoginThrottleRepository` split); the usecase owns the shape (`catatanTugas` = `TugasResponse` + owner id). `simpanTugas` is the one writer, so the next background job reuses `TugasUseCase.Get` and `/tugas/{id}` unchanged and only adds its own `jenis` and `hasil` shape.
+- **A task is visible to the user who started it and to nobody else, with a 404 for everyone else** (the fase 6 reasoning). That is why `/tugas/:id` carries no role guard.
+- **One item at a time, `siplah.jeda_keranjang` apart, and one running fill per ERP user** (`tugas_kunci:siplah_keranjang:<id>`, `SET NX`, TTL = the task's own deadline + 1 min, released by a compare-and-delete script so an overrun task cannot free a newer task's lock). Two fills at once would interleave into one cart and neither report would be true.
+- **Every item is resolved before anything is sent**: exactly one of `id_product` (looked up in `product_kanal`; none or several listings → 400) or `id_listing`, with no listing twice (each add *accumulates* in the cart). A bad line refuses the whole basket, so a cart is never half-filled by a typo.
+- **The error type decides what happens next**, the `BuatProduk` shape: `ErrSiplahKeranjangDitolak` → item `DITOLAK`, carry on. `ErrSiplahSesiPembeliDitolak` (401, 419, any redirect) or `ErrSiplahBelumTerkirim` (other 4xx, e.g. 429 or a Cloudflare 403) → task `GAGAL`, and the rest stay `BELUM_DIKIRIM`, which is safe to resend. Anything else → `TIDAK_PASTI`, **never retried**, because a retry may add the item twice. Three unanswered items in a row stop the task.
+- **A 200 is not trusted on its own.** The body's `code` must be `"200"`, since the portal serves its HTML shell with a 200. Redirects are not followed, because an expired session redirects to the login page.
+- **The cookies arrive as separate fields** (`cookie.xsrf_token`, `cookie.api_siplah_session`, and the optional `cookie.buyer_read`), never as one pasted header, so a wrong paste can be refused with the field named. `NewSesiPembeliSiplah` checks each value is a Laravel encrypted cookie (base64 JSON with `iv`/`value`/`mac`) **before anything is sent**, so a truncated value, a `_ga` value in the wrong field, or a stray `; name=` is a 400 now rather than a "sesi ditolak" from the portal mid-task. It also drops a copied `NAME=` prefix and accepts a value already URL-decoded, re-encoding it as PHP's `setcookie` does. It cannot detect the two Laravel cookies swapped, since they have the same shape; the portal answers that with 419 and the task stops.
+- **`SesiPembeliSiplah` is a map, not a `cookiejar`**: the cookies we send have no Domain while the portal answers `Domain=.tokoladang.co.id`, and a jar would keep both and send the stale one first. Every answer's `Set-Cookie` replaces the held value (XSRF and the session rotate on each request). `X-XSRF-TOKEN` is derived from the cookie, never typed.
+- `CASHIER` (selling to a customer, the `pelanggan` owner). Config: `siplah.pembeli_base_url`, `siplah.jeda_keranjang` (web-only, in compose's `web` block), and the shared `siplah.timeout_seconds`.
 
 ### Users and roles (migration 000010)
 

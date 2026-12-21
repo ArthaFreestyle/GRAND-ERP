@@ -282,6 +282,37 @@ func (r *SiplahPengajuanRepository) Tautkan(ctx context.Context, db DBTX, idList
 	return nil
 }
 
+// ListingPerProduk returns every SIPLah Tokoladang listing linked to each product, one
+// query for a whole basket. A product with no listing is absent from the map.
+func (r *SiplahPengajuanRepository) ListingPerProduk(ctx context.Context, db DBTX, ids []int64) (map[int64][]string, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT id_product, id_listing FROM product_kanal
+		WHERE kanal = $1 AND id_product = ANY($2)
+		ORDER BY id_product, id_listing`, entity.KanalSiplahTokoladang, ids)
+	if err != nil {
+		return nil, fmt.Errorf("listing per produk: %w", err)
+	}
+	defer func() {
+		_ = rows.Close()
+	}()
+
+	hasil := make(map[int64][]string)
+	for rows.Next() {
+		var idProduct int64
+		var idListing string
+		if err := rows.Scan(&idProduct, &idListing); err != nil {
+			return nil, fmt.Errorf("scan listing per produk: %w", err)
+		}
+		hasil[idProduct] = append(hasil[idProduct], idListing)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("listing per produk: %w", err)
+	}
+
+	return hasil, nil
+}
+
 // TautkanTertunda settles rows stuck in MENGIRIM: the answer was lost, so the portal's
 // own list decides. That list carries no SKU, so the match is an unlinked listing of the
 // same name first seen after the request left. Returns how many were found and how many

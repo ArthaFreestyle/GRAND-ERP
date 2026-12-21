@@ -114,6 +114,7 @@ type app struct {
 	dokumen      *usecase.DokumenUseCase
 	gambar       *usecase.ProductGambarUseCase
 	siplah       *usecase.SiplahPengajuanUseCase
+	tugas        *usecase.TugasUseCase
 	rekonsiliasi *usecase.RekonsiliasiUseCase
 	periode      *usecase.PeriodeUseCase
 	presensi     *usecase.PresensiUseCase
@@ -199,6 +200,7 @@ func newApp(t *testing.T) *app {
 		siplah: usecase.NewSiplahPengajuanUseCase(
 			testDB, log, validate, repository.NewSiplahPengajuanRepository(),
 		),
+		tugas: usecase.NewTugasUseCase(log, repository.NewTugasRepository(testRedis)),
 		rekonsiliasi: usecase.NewRekonsiliasiUseCase(
 			testDB, log, kartuStokRepository,
 		),
@@ -349,8 +351,8 @@ func requireRedis(t *testing.T) {
 }
 
 // flushAuthKeys is truncateMaster's Redis counterpart: every key isu #24
-// writes lives under one of these two prefixes, so a targeted SCAN+DEL clears
-// exactly what a previous test left behind without touching anything else
+// writes lives under one of the first two prefixes and background tasks under
+// the last two, so a targeted SCAN+DEL clears exactly what a previous test left behind without touching anything else
 // that might live on the same Redis instance — deliberately not FLUSHDB,
 // which would be safe against the scratch database this is meant to run
 // against but not against a developer accidentally pointing TEST_REDIS_ADDR
@@ -358,7 +360,7 @@ func requireRedis(t *testing.T) {
 func flushAuthKeys(t *testing.T) {
 	t.Helper()
 
-	for _, pattern := range []string{"refresh:*", "login_throttle:*"} {
+	for _, pattern := range []string{"refresh:*", "login_throttle:*", "tugas:*", "tugas_kunci:*"} {
 		iter := testRedis.Scan(ctx(), 0, pattern, 0).Iterator()
 
 		var keys []string

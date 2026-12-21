@@ -61,6 +61,9 @@ type RouteConfig struct {
 
 	ProductGambarController *deliveryhttp.ProductGambarController
 	SiplahController        *deliveryhttp.SiplahController
+
+	SiplahKeranjangController *deliveryhttp.SiplahKeranjangController
+	TugasController           *deliveryhttp.TugasController
 }
 
 func (c *RouteConfig) Setup() {
@@ -306,6 +309,13 @@ func (c *RouteConfig) setupAuthRoute() {
 	api.Get("/kanal/siplah-tokoladang/pengajuan", c.SiplahController.List)
 	api.Put("/kanal/siplah-tokoladang/pengajuan", inventaris, c.SiplahController.Ajukan)
 	api.Delete("/kanal/siplah-tokoladang/pengajuan/:id_product", inventaris, c.SiplahController.Hapus)
+
+	// keranjang fills a buyer's cart with that buyer's own session: selling to a customer,
+	// so CASHIER, the pelanggan owner. It answers 202 with a task; the task is read at
+	// /tugas/:id, which carries no role guard because the usecase shows a task to the
+	// user who started it and to nobody else (404 for everyone else).
+	api.Post("/kanal/siplah-tokoladang/keranjang", cashier, c.SiplahKeranjangController.Isi)
+	api.Get("/tugas/:id", c.TugasController.Get)
 
 	// harga-jual (isu #8): GET resolves which version is in force, open to any
 	// authenticated caller like every other read; POST/PATCH/DELETE mutate the price
