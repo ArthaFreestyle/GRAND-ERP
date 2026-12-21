@@ -198,6 +198,10 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.6-flash}
       GEMINI_TIMEOUT_SECONDS: ${GEMINI_TIMEOUT_SECONDS:-60}
+      # Pengisian keranjang pembeli SIPLah, web-only: cookie pembeli hanya hidup di
+      # goroutine yang memakainya, jadi tugasnya tidak bisa dipindah ke worker.
+      SIPLAH_PEMBELI_BASE_URL: ${SIPLAH_PEMBELI_BASE_URL:-https://siplah.tokoladang.co.id}
+      SIPLAH_JEDA_KERANJANG: ${SIPLAH_JEDA_KERANJANG:-1s}
     volumes:
       - dokumen-data:/app/data/dokumen
     ports:

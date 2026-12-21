@@ -102,6 +102,12 @@ func NewViper() *viper.Viper {
 	cfg.SetDefault("siplah.nonaktifkan_produk", false)
 	cfg.SetDefault("siplah.jeda_kirim", "3s")
 
+	// SIPLah cart fill, read by web. The buyer storefront is its own host; the pause is
+	// shorter than jeda_kirim because adding to a cart is a far lighter request than
+	// creating a listing.
+	cfg.SetDefault("siplah.pembeli_base_url", "https://siplah.tokoladang.co.id")
+	cfg.SetDefault("siplah.jeda_keranjang", "1s")
+
 	if err := cfg.ReadInConfig(); err != nil {
 		panic(fmt.Errorf("config: cannot read config.json: %w", err))
 	}

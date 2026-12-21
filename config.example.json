@@ -63,7 +63,9 @@
     "timeout_seconds": 30,
     "kirim_produk": false,
     "nonaktifkan_produk": false,
-    "jeda_kirim": "3s"
+    "jeda_kirim": "3s",
+    "pembeli_base_url": "https://siplah.tokoladang.co.id",
+    "jeda_keranjang": "1s"
   },
   "jwt": {
     "secret": "",
