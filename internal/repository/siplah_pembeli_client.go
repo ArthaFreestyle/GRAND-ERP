@@ -3,6 +3,7 @@ package repository
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -240,6 +241,14 @@ func (c *SiplahPembeliClient) TambahKeranjang(ctx context.Context, sesi *SesiPem
 
 	resp, err := c.http.Do(req)
 	if err != nil {
+		// A certificate refused during the handshake means no byte of the request left,
+		// so nothing can be in the cart: the "safe to resend" outcome, not "nobody knows".
+		// A TLS-intercepting proxy whose root this machine does not trust lands here too.
+		var verifikasi *tls.CertificateVerificationError
+		if errors.As(err, &verifikasi) {
+			return "", fmt.Errorf("%w: siplah pembeli: tambah keranjang: sertifikat TLS ditolak: %w", ErrSiplahBelumTerkirim, err)
+		}
+
 		return "", fmt.Errorf("siplah pembeli: tambah keranjang: %w", err)
 	}
 	defer func() {

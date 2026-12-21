@@ -253,7 +253,7 @@ func (u *SiplahKeranjangUseCase) jalankan(idUser int64, tugas *model.TugasRespon
 
 			return
 		case errors.Is(err, repository.ErrSiplahBelumTerkirim):
-			gagalkan(tugas, "SIPLah menolak permintaan sebelum keranjang disentuh ("+err.Error()+
+			gagalkan(tugas, "permintaan tidak sampai ke keranjang SIPLah ("+err.Error()+
 				"); kirim ulang barang yang BELUM_DIKIRIM nanti")
 			simpan()
 
