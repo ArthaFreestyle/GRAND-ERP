@@ -15,6 +15,10 @@ type ProductPOS struct {
 	KodeBarang string
 	Nama       string
 
+	// Thumbnail is the id of the product's representative product_gambar, nil when
+	// it has no picture — the same column GET /product reads, never a copied path.
+	Thumbnail *int64
+
 	// Satuan is never empty: every product carries at least its base unit,
 	// guaranteed by ProductUseCase.Create.
 	Satuan []ProductPOSSatuan

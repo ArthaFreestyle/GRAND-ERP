@@ -8495,6 +8495,15 @@ components:
         id: { type: integer, format: int64 }
         kode_barang: { type: string, example: BRG-001 }
         nama: { type: string, example: Aqua Botol 600ml }
+        thumbnail:
+          type: integer
+          format: int64
+          nullable: true
+          description: >
+            Id `product_gambar` yang mewakili produk, `null` bila produk belum punya
+            gambar. Isinya diambil dari `GET /product/{id}/gambar/{thumbnail}` dengan
+            token bearer yang sama, jadi layar mengambilnya lewat `fetch`, bukan
+            langsung sebagai `<img src>`.
         satuan:
           type: array
           description: Tidak pernah kosong — setiap produk selalu punya satuan dasarnya sendiri.
