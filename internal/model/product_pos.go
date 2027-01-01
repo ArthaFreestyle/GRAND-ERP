@@ -19,6 +19,11 @@ type PosProductResponse struct {
 	KodeBarang string `json:"kode_barang"`
 	Nama       string `json:"nama"`
 
+	// Thumbnail is a product_gambar id, null when the product has no picture. The
+	// bytes come from GET /product/{id}/gambar/{thumbnail}, behind the same bearer
+	// token, so a screen fetches them rather than putting a URL in an <img src>.
+	Thumbnail *int64 `json:"thumbnail"`
+
 	// Satuan is never empty and never null: every product carries at least its base
 	// unit, guaranteed at Create.
 	Satuan []PosProductSatuanResponse `json:"satuan"`

@@ -423,3 +423,38 @@ func TestPOSTanggalMenentukanVersiHarga(t *testing.T) {
 		t.Error("id_harga_jual = nil, want terisi — penjualan_detail perlu tahu versi mana asalnya")
 	}
 }
+
+// The POS catalog carries product.thumbnail so a counter screen can show a picture
+// without a GET /product/{id} per row: null for a product with no picture, the
+// representative product_gambar id once one is uploaded.
+func TestPOSMembawaThumbnail(t *testing.T) {
+	testApp := newApp(t)
+	actor := testActor(t)
+	ruang := posRuangFixture(t, testApp)
+
+	bergambar := produkGambar(t, testApp, actor, "POS-GBR-1")
+	_ = produkGambar(t, testApp, actor, "POS-GBR-2")
+
+	gambar, err := unggahGambar(testApp, actor, bergambar, isiPNG)
+	if err != nil {
+		t.Fatalf("upload: %v", err)
+	}
+
+	list, _, err := testApp.product.POS(ctx(), &model.ListPosProductRequest{IDRuang: ruang})
+	if err != nil {
+		t.Fatalf("pos: %v", err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("baris = %d, want 2", len(list))
+	}
+
+	for _, row := range list {
+		if row.ID == bergambar {
+			if row.Thumbnail == nil || *row.Thumbnail != gambar.ID {
+				t.Errorf("thumbnail = %v, want %d", row.Thumbnail, gambar.ID)
+			}
+		} else if row.Thumbnail != nil {
+			t.Errorf("thumbnail produk tanpa gambar = %d, want null", *row.Thumbnail)
+		}
+	}
+}

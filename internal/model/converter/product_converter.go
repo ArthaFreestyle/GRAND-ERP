@@ -198,6 +198,7 @@ func PosProductToResponse(product *entity.ProductPOS) *model.PosProductResponse 
 		ID:         product.ID,
 		KodeBarang: product.KodeBarang,
 		Nama:       product.Nama,
+		Thumbnail:  product.Thumbnail,
 		Satuan:     PosProductSatuanToResponses(product.Satuan),
 		StokAkhir:  product.StokAkhir,
 	}

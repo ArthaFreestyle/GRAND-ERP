@@ -756,7 +756,7 @@ const posProductFilter = `
 	  AND EXISTS (SELECT 1 FROM product_unit_kerja puk WHERE puk.id_product = p.id AND puk.id_unit_kerja = $2)
 	  AND ($1 = '' OR p.nama ILIKE '%' || $1 || '%' OR p.kode_barang ILIKE '%' || $1 || '%')`
 
-const posProductColumns = `p.id, p.kode_barang, p.nama`
+const posProductColumns = `p.id, p.kode_barang, p.nama, p.thumbnail`
 
 // SearchPOS is the first of the POS catalog's three fixed queries per page: products
 // plus paging. COUNT and the row query share posProductFilter, the same discipline
@@ -799,7 +799,7 @@ func (r *ProductRepository) SearchPOS(ctx context.Context, db DBTX, search strin
 	for rows.Next() {
 		var product entity.ProductPOS
 
-		if err := rows.Scan(&product.ID, &product.KodeBarang, &product.Nama); err != nil {
+		if err := rows.Scan(&product.ID, &product.KodeBarang, &product.Nama, &product.Thumbnail); err != nil {
 			return nil, 0, fmt.Errorf("scan pos product: %w", err)
 		}
 
