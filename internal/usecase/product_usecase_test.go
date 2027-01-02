@@ -396,7 +396,7 @@ func TestProductPatchAndRetire(t *testing.T) {
 		t.Errorf("updated_by = %v, want %d", patched.UpdatedBy, actor)
 	}
 
-	// kode_barang is untouched: it is absent from the update DTO entirely.
+	// kode_barang is untouched: a patch without it leaves it alone.
 	if patched.KodeBarang != "BRG-800" {
 		t.Errorf("kode_barang = %q, want BRG-800", patched.KodeBarang)
 	}

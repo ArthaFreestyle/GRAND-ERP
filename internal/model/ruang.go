@@ -51,8 +51,7 @@ type GetRuangRequest struct {
 // created_at, and created_by are deliberately absent — they are never taken
 // from a request.
 //
-// id_unit_kerja is deliberately absent too, and not for imutability's own sake
-// the way kode_barang is on product: kartu_stok is partitioned by
+// id_unit_kerja is deliberately absent too: kartu_stok is partitioned by
 // (id_barang, id_ruang), and isu #12 fase 6's read scoping reads a room's unit
 // straight off ruang.id_unit_kerja. Moving a ruang to another unit through this
 // endpoint would carry its whole history and balance across with it, with no

@@ -7,9 +7,10 @@
 -- pencocokannya dari nama saja.
 --
 -- kode_barang = 'SIPLAH-<id listing>'. SIPLah tidak punya kode barang, kolomnya wajib
--- dan unik, dan PATCH /product sengaja tidak bisa mengubahnya; id listing membuat kode
--- ini stabil di setiap jalan ulang dan sekaligus jejak ke siplah_product.id. Untuk
--- listing ganda dipakai yang id-nya terbesar (paling baru), termasuk harganya.
+-- dan unik; id listing membuat kode ini stabil di setiap jalan ulang dan sekaligus jejak
+-- ke siplah_product.id. Kode ini pengganti sementara: barcode aslinya diisi lewat
+-- PATCH /product/{id}. Untuk listing ganda dipakai yang id-nya terbesar (paling baru),
+-- termasuk harganya.
 --
 -- Harga adalah harga etalase SIPLah, dan satuan dasarnya PCS karena SIPLah tidak
 -- menyebut satuan. Sebagian alat tulis di sana dijual per pak atau per rim, jadi
@@ -481,7 +482,12 @@ INSERT INTO seed_product_siplah (kode_barang, nama, harga) VALUES
     ('SIPLAH-16729251', 'PRINTER BROTHER DCP-T220', 3500000),
     ('SIPLAH-16722633', 'BANPEM SARANA KETERAMPILAN MENULIS', 95000);
 
--- Keempat langkah sama persis dengan 005_product.sql; alasannya ditulis di sana.
+-- Kelima langkah sama persis dengan 005_product.sql; alasannya ditulis di sana.
+
+-- 0. Lewati produk yang kodenya sudah diganti.
+DELETE FROM seed_product_siplah s
+USING product p
+WHERE p.kode_barang_awal = s.kode_barang;
 
 -- 1. Produk.
 INSERT INTO product (kode_barang, nama, id_satuan_dasar, created_by)

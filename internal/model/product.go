@@ -124,22 +124,24 @@ type GetProductRequest struct {
 	ID int64 `param:"id" validate:"required,gt=0"`
 }
 
-// UpdateProductRequest patches only what is present. kode_barang is absent on purpose:
-// it identifies the item across every document that references it, and renaming it
-// silently rewrites what those documents appear to be about. Retire the product and
-// create a new one instead.
+// UpdateProductRequest patches only what is present.
 //
-// id_satuan_dasar is absent for a harder reason — changing it would invalidate every
-// faktor in product_satuan and every quantity already posted to kartu_stok in the old
-// base unit.
+// kode_barang may change: products seeded from SIPLah were born without a barcode and
+// get their real one here. Documents reference the product by id and store no copy of the
+// code, so old documents show the new code from then on — accepted, not overlooked. It is
+// a string so a barcode's leading zeros survive.
+//
+// id_satuan_dasar is absent on purpose — changing it would invalidate every faktor in
+// product_satuan and every quantity already posted to kartu_stok in the old base unit.
 type UpdateProductRequest struct {
 	ID          int64            `json:"-" validate:"required,gt=0"`
 	ActorID     int64            `json:"-" validate:"required,gt=0"`
+	KodeBarang  Optional[string] `json:"kode_barang" validate:"omitempty,max=64"`
 	Nama        Optional[string] `json:"nama" validate:"omitempty,max=255"`
 	StokMinimum Optional[int64]  `json:"stok_minimum" validate:"omitempty,min=0"`
 	IsAktif     Optional[bool]   `json:"is_aktif"`
 
-	// Nullable, unlike the three above: null clears them.
+	// Nullable, unlike the four above: null clears them.
 	Deskripsi  Optional[string] `json:"deskripsi" validate:"omitempty,max=10000"`
 	BeratGram  Optional[int64]  `json:"berat_gram" validate:"omitempty,min=0"`
 	PanjangCM  Optional[int64]  `json:"panjang_cm" validate:"omitempty,min=0"`

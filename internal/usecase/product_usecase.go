@@ -128,12 +128,8 @@ func (c *ProductUseCase) Create(ctx context.Context, request *model.CreateProduc
 		_ = tx.Rollback() // no-op once the transaction is committed
 	}()
 
-	exists, err := c.ProductRepository.ExistsByKodeBarang(ctx, tx, request.KodeBarang, 0)
-	if err != nil {
+	if err := c.periksaKodeBarang(ctx, tx, request.KodeBarang, 0); err != nil {
 		return nil, err
-	}
-	if exists {
-		return nil, model.Conflict("kode barang sudah dipakai")
 	}
 
 	unitKerjaAwal, err := c.unitKerjaAwal(ctx, tx, request.AktifIDUnitKerja)
@@ -159,7 +155,7 @@ func (c *ProductUseCase) Create(ctx context.Context, request *model.CreateProduc
 		// A bad id_satuan_dasar arrives as a foreign-key violation. Answering 400
 		// names the caller's mistake instead of hiding it behind a 500.
 		return nil, invalidOnForeignKey(
-			conflictOnUnique(err, "kode barang sudah dipakai"),
+			c.conflictOnKodeBarang(ctx, err, request.KodeBarang, 0),
 			"id_satuan_dasar tidak ada di tabel satuan",
 		)
 	}
@@ -187,6 +183,39 @@ func (c *ProductUseCase) Create(ctx context.Context, request *model.CreateProduc
 	// Re-read so the response carries the base unit's name and the stored rows rather
 	// than what was sent.
 	return c.detail(ctx, product.ID)
+}
+
+// periksaKodeBarang refuses a kode_barang another product already holds, naming that
+// product. Pass the product's own id when updating, so resending its current code is not a
+// clash with itself.
+func (c *ProductUseCase) periksaKodeBarang(ctx context.Context, db repository.DBTX, kode string, exceptID int64) error {
+	pemilik, err := c.ProductRepository.FindPemilikKode(ctx, db, kode, exceptID)
+	if err != nil || pemilik == nil {
+		return err
+	}
+
+	keterangan := ""
+	if !pemilik.IsAktif {
+		keterangan = ", nonaktif"
+	}
+
+	return model.Conflict(fmt.Sprintf(
+		"kode barang %s sudah dipakai produk \"%s\" (id %d%s)", pemilik.KodeBarang, pemilik.Nama, pemilik.ID, keterangan,
+	))
+}
+
+// conflictOnKodeBarang is conflictOnUnique for the race periksaKodeBarang cannot close:
+// the winner has committed by the time the loser is refused, so it can be named too. It
+// reads through c.DB because the caller's own transaction is already aborted.
+func (c *ProductUseCase) conflictOnKodeBarang(ctx context.Context, err error, kode string, exceptID int64) error {
+	if !repository.IsUniqueViolation(err) {
+		return err
+	}
+	if bentrok := c.periksaKodeBarang(ctx, c.DB, kode, exceptID); bentrok != nil {
+		return bentrok
+	}
+
+	return model.Conflict("kode barang sudah dipakai")
 }
 
 // unitKerjaAwal resolves the catalog a new product starts in from the caller's active
@@ -441,7 +470,14 @@ func (c *ProductUseCase) Update(ctx context.Context, request *model.UpdateProduc
 		return nil, err
 	}
 
-	// These three columns are NOT NULL: changeable, never clearable.
+	// These four columns are NOT NULL: changeable, never clearable. kode_barang may not be
+	// empty either, as POST's `required` has it; `omitempty` lets "" through here.
+	if request.KodeBarang.Clears() {
+		return nil, model.Invalid("kode_barang cannot be null")
+	}
+	if request.KodeBarang.Value != nil && *request.KodeBarang.Value == "" {
+		return nil, model.Invalid("kode_barang cannot be empty")
+	}
 	if request.Nama.Clears() {
 		return nil, model.Invalid("nama cannot be null")
 	}
@@ -453,6 +489,7 @@ func (c *ProductUseCase) Update(ctx context.Context, request *model.UpdateProduc
 	}
 
 	patch := repository.ProductPatch{
+		KodeBarang:  request.KodeBarang.Value,
 		Nama:        request.Nama.Value,
 		StokMinimum: request.StokMinimum.Value,
 		IsAktif:     request.IsAktif.Value,
@@ -483,15 +520,25 @@ func (c *ProductUseCase) Update(ctx context.Context, request *model.UpdateProduc
 
 	// An empty body would still fire the updated_at trigger, recording a change that
 	// never happened.
-	if patch.Nama == nil && patch.StokMinimum == nil && patch.IsAktif == nil &&
+	if patch.KodeBarang == nil && patch.Nama == nil && patch.StokMinimum == nil && patch.IsAktif == nil &&
 		!patch.SetDeskripsi && !patch.SetBeratGram && !patch.SetPanjangCM &&
 		!patch.SetLebarCM && !patch.SetTinggiCM && !patch.SetIsDomestik &&
 		!patch.SetIsUMKM && !patch.SetGaransi && !patch.SetMerek {
 		return nil, model.Invalid("no fields to update")
 	}
 
+	if patch.KodeBarang != nil {
+		if err := c.periksaKodeBarang(ctx, c.DB, *patch.KodeBarang, request.ID); err != nil {
+			return nil, err
+		}
+	}
+
 	product, err := c.ProductRepository.Update(ctx, c.DB, request.ID, patch)
 	if err != nil {
+		if patch.KodeBarang != nil {
+			err = c.conflictOnKodeBarang(ctx, err, *patch.KodeBarang, request.ID)
+		}
+
 		return nil, notFoundOnNoRows(err, "product not found")
 	}
 
