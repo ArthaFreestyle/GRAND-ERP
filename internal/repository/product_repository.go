@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -56,11 +57,11 @@ const productFilter = `
 	WHERE ($1 = '' OR p.nama ILIKE '%' || $1 || '%' OR p.kode_barang ILIKE '%' || $1 || '%')
 	  AND ($2::BOOLEAN IS NULL OR p.is_aktif = $2)`
 
-// ProductPatch carries a partial update. kode_barang and id_satuan_dasar are absent by
-// design — see model.UpdateProductRequest for why. The first three are NOT
-// NULL, so COALESCE is correct for them; the rest may be cleared, so each carries a
-// Set flag.
+// ProductPatch carries a partial update. id_satuan_dasar is absent by design — see
+// model.UpdateProductRequest for why. The first four are NOT NULL, so COALESCE is correct
+// for them; the rest may be cleared, so each carries a Set flag.
 type ProductPatch struct {
+	KodeBarang  *string
 	Nama        *string
 	StokMinimum *int64
 	IsAktif     *bool
@@ -122,22 +123,32 @@ func (r *ProductRepository) FindByID(ctx context.Context, db DBTX, id int64) (*e
 	return product, nil
 }
 
-// ExistsByKodeBarang mirrors product_kode_barang_key. The column is NOT NULL, so unlike
-// the nullable master codes this answer is always meaningful. Pass 0 when creating.
-func (r *ProductRepository) ExistsByKodeBarang(ctx context.Context, db DBTX, kode string, exceptID int64) (bool, error) {
+// FindPemilikKode returns the product other than exceptID that holds a kode_barang, or nil
+// when the code is free. Pass 0 when creating. It answers with the product rather than a
+// yes/no so a refusal can name it: a clash usually means the same goods were entered twice.
+//
+// Case-insensitive, stricter than product_kode_barang_key, so more than one row can match;
+// the exact one wins.
+func (r *ProductRepository) FindPemilikKode(ctx context.Context, db DBTX, kode string, exceptID int64) (*entity.Product, error) {
 	const query = `
-		SELECT EXISTS (
-			SELECT 1 FROM product
-			WHERE lower(kode_barang) = lower($1)
-			  AND ($2 = 0 OR id <> $2)
-		)`
+		SELECT id, kode_barang, nama, is_aktif FROM product
+		WHERE lower(kode_barang) = lower($1)
+		  AND id <> $2
+		ORDER BY (kode_barang = $1) DESC, id
+		LIMIT 1`
 
-	var exists bool
-	if err := db.QueryRowContext(ctx, query, kode, exceptID).Scan(&exists); err != nil {
-		return false, fmt.Errorf("check product kode_barang: %w", err)
+	product := new(entity.Product)
+
+	err := db.QueryRowContext(ctx, query, kode, exceptID).
+		Scan(&product.ID, &product.KodeBarang, &product.Nama, &product.IsAktif)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find product by kode_barang: %w", err)
 	}
 
-	return exists, nil
+	return product, nil
 }
 
 // Update applies a patch and returns the stored row. sql.ErrNoRows means the id does
@@ -146,7 +157,8 @@ func (r *ProductRepository) ExistsByKodeBarang(ctx context.Context, db DBTX, kod
 // NamaSatuanDasar is left empty here: RETURNING cannot reach the joined satuan table.
 // The usecase re-reads through FindByID when it needs the name.
 func (r *ProductRepository) Update(ctx context.Context, db DBTX, id int64, patch ProductPatch) (*entity.Product, error) {
-	// updated_at is left to the product_set_updated_at trigger from migration 000002.
+	// updated_at is left to the product_set_updated_at trigger from migration 000002, and
+	// kode_barang_awal to the product_catat_kode_awal trigger from migration 000038.
 	const query = `
 		UPDATE product SET
 			nama         = COALESCE($2, nama),
@@ -161,7 +173,8 @@ func (r *ProductRepository) Update(ctx context.Context, db DBTX, id int64, patch
 			is_domestik  = CASE WHEN $16::BOOLEAN THEN $17 ELSE is_domestik END,
 			is_umkm      = CASE WHEN $18::BOOLEAN THEN $19 ELSE is_umkm END,
 			garansi      = CASE WHEN $20::BOOLEAN THEN $21 ELSE garansi END,
-			merek        = CASE WHEN $22::BOOLEAN THEN $23 ELSE merek END
+			merek        = CASE WHEN $22::BOOLEAN THEN $23 ELSE merek END,
+			kode_barang  = COALESCE($24, kode_barang)
 		WHERE id = $1
 		RETURNING ` + productColumns
 
@@ -179,6 +192,7 @@ func (r *ProductRepository) Update(ctx context.Context, db DBTX, id int64, patch
 		patch.SetIsUMKM, patch.IsUMKM,
 		patch.SetGaransi, patch.Garansi,
 		patch.SetMerek, patch.Merek,
+		patch.KodeBarang,
 	).Scan(productTujuan(product)...)
 	if err != nil {
 		return nil, err

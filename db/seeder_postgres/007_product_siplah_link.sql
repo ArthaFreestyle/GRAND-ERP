@@ -5,6 +5,10 @@
 --
 -- Butuh 005_product.sql dan 006_product_siplah.sql sudah jalan lebih dulu. Idempoten:
 -- DO NOTHING, bukan DO UPDATE, supaya pasangan yang sudah dibetulkan tidak dikembalikan.
+--
+-- Produk dicari lewat kode saat ia lahir, karena kode_barang bisa diganti. ORDER BY p.id:
+-- kode yang ditinggalkan boleh dipakai produk baru, dan yang dimaksud di sini selalu
+-- pemilik pertamanya.
 
 INSERT INTO product_kanal (kanal, id_listing, id_product)
 SELECT 'SIPLAH_TOKOLADANG', s.id_siplah::TEXT, p.id
@@ -670,5 +674,6 @@ FROM (VALUES
     (16729251, 'SIPLAH-16729251'), -- PRINTER BROTHER DCP-T220
     (16722633, 'SIPLAH-16722633')  -- BANPEM SARANA KETERAMPILAN MENULIS
 ) AS s (id_siplah, kode_barang)
-JOIN product p ON p.kode_barang = s.kode_barang
+JOIN product p ON COALESCE(p.kode_barang_awal, p.kode_barang) = s.kode_barang
+ORDER BY p.id
 ON CONFLICT (kanal, id_listing) DO NOTHING;

@@ -859,7 +859,10 @@ paths:
                 kode_barang:
                   type: string
                   maxLength: 64
-                  description: Unik. Duplikat menjawab 409.
+                  description: >
+                    Unik tanpa membedakan huruf besar-kecil. Duplikat menjawab 409 yang
+                    menyebut nama dan id produk pemakainya. Selalu teks, supaya awalan nol
+                    barcode tidak hilang.
                   example: BRG-001
                 nama: { type: string, maxLength: 255, example: Kertas A4 }
                 id_satuan_dasar:
@@ -918,16 +921,21 @@ paths:
       summary: Update product
       operationId: updateProduct
       description: >
-        `nama`, `stok_minimum`, dan `is_aktif` NOT NULL, jadi `null` ditolak 400. Kolom
+        `kode_barang`, `nama`, `stok_minimum`, dan `is_aktif` NOT NULL, jadi `null` ditolak 400. Kolom
         deskripsi barang lainnya (`deskripsi` sampai `merek`) boleh dikosongkan dengan
         `null`; teks kosong juga disimpan sebagai `null`.
 
 
-        **`kode_barang` dan `id_satuan_dasar` tidak bisa diubah** dan tidak ada di body.
-        `kode_barang` mengidentifikasi barang di setiap dokumen yang merujuknya, jadi
-        menggantinya menulis ulang makna dokumen lama. `id_satuan_dasar` lebih parah:
-        mengubahnya membatalkan seluruh `faktor` di `product_satuan` dan setiap kuantitas
-        yang sudah diposting ke `kartu_stok` dalam satuan dasar lama. Pensiunkan dengan
+        **`kode_barang` bisa diganti**, misalnya dari `SIPLAH-<id listing>` ke barcode
+        aslinya. Kode yang sudah dipakai produk lain, termasuk yang nonaktif, ditolak 409
+        dengan menyebut nama dan id produk itu; kode milik produk ini sendiri bukan bentrok.
+        Dokumen merujuk produk lewat id, jadi dokumen lama ikut menampilkan kode yang baru.
+        Kode yang ditinggalkan boleh dipakai produk lain.
+
+
+        **`id_satuan_dasar` tidak bisa diubah** dan tidak ada di body: mengubahnya
+        membatalkan seluruh `faktor` di `product_satuan` dan setiap kuantitas yang sudah
+        diposting ke `kartu_stok` dalam satuan dasar lama. Pensiunkan dengan
         `is_aktif: false` lalu buat produk baru.
       parameters:
         - $ref: "#/components/parameters/ID"
@@ -939,6 +947,7 @@ paths:
               type: object
               minProperties: 1
               properties:
+                kode_barang: { type: string, minLength: 1, maxLength: 64, example: "0089912345678" }
                 nama: { type: string, maxLength: 255 }
                 stok_minimum: { type: integer, format: int64, minimum: 0 }
                 deskripsi: { type: string, nullable: true, maxLength: 10000 }
@@ -962,6 +971,18 @@ paths:
                   data: { $ref: "#/components/schemas/Product" }
         "400": { $ref: "#/components/responses/ValidationError" }
         "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`kode_barang` sudah dipakai produk lain."
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { nullable: true }
+                  errors: { type: string }
+              example:
+                data: null
+                errors: 'kode barang 0089912345678 sudah dipakai produk "PENSIL 2B" (id 12)'
 
   /api/v1/product/{id}/satuan:
     post:

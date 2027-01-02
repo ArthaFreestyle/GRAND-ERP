@@ -619,6 +619,16 @@ INSERT INTO seed_product (kode_barang, nama, harga) VALUES
     ('998000'                                 , 'LEM MINI GIAKOL'                       ,      1000),
     ('S30X47YX22A01708'                       , 'PORTABLE SPEAKER ADVANCE'              ,    150000);
 
+-- 0. Lewati produk yang kodenya sudah diganti lewat PATCH /product/{id}.
+--
+-- Berkas ini jalan setiap `docker compose up`, dan kode lama yang sudah ditinggalkan
+-- tampak belum ada bagi ON CONFLICT di bawah: produknya akan lahir lagi sebagai barang
+-- dobel. Dibuang dari data mentahnya, bukan hanya dari INSERT produk, supaya langkah 2-4
+-- juga tidak menyentuh produk lain yang kemudian memakai kode lama itu.
+DELETE FROM seed_product s
+USING product p
+WHERE p.kode_barang_awal = s.kode_barang;
+
 -- 1. Produk.
 --
 -- Satuan dasar dan pelaku dicari lewat CROSS JOIN, bukan subquery skalar, mengikuti
